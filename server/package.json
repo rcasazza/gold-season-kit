@@ -1,0 +1,31 @@
+{
+  "name": "gold-season-kit-server",
+  "version": "0.1.0",
+  "description": "Nakama TypeScript module for the season and rewards kit",
+  "main": "build/index.js",
+  "scripts": {
+    "build": "rollup -c && node scripts/check-bundle.js build/index.js",
+    "type-check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "npm run build --silent && jest --coverage",
+    "check:bundle": "node scripts/check-bundle.js build/index.js"
+  },
+  "license": "Apache-2.0",
+  "type": "commonjs",
+  "devDependencies": {
+    "@rollup/plugin-json": "6.2.0",
+    "@rollup/plugin-typescript": "12.4.0",
+    "@types/jest": "30.0.0",
+    "@types/node": "24.19.5",
+    "acorn": "8.19.2",
+    "jest": "30.5.2",
+    "nakama-runtime": "github:heroiclabs/nakama-common#v1.50.0",
+    "rollup": "4.71.1",
+    "ts-jest": "29.4.15",
+    "tslib": "2.9.1",
+    "typescript": "5.9.3"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  }
+}

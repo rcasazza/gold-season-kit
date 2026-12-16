@@ -1,0 +1,89 @@
+# Local stack: Postgres, a one-shot module build, and Nakama.
+#   docker compose up                                    build the module and start everything
+#   docker compose run --rm build && docker compose restart nakama   rebuild after code changes
+# Ports are bound to 127.0.0.1 because the default keys in .env.example are public.
+name: gold-season-kit
+
+services:
+  postgres:
+    image: postgres:16.8-alpine
+    environment:
+      POSTGRES_DB: nakama
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-localdb}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "nakama"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  # Builds server/ into the `modules` volume. Copies the source out of a read-only mount so
+  # the host's node_modules and build folder are never touched (no root-owned files on Linux,
+  # no platform-specific binaries mixed into the host install).
+  build:
+    image: node:26-alpine
+    working_dir: /work
+    volumes:
+      - ./server:/src:ro
+      - modules:/out
+      - npm-cache:/root/.npm
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        tar -C /src --exclude=./node_modules --exclude=./build --exclude=./coverage -cf - . | tar -xf -
+        npm ci --no-audit --no-fund --loglevel=error
+        npm run build
+        mkdir -p /out/build
+        cp build/index.js /out/build/index.js
+
+  nakama:
+    image: heroiclabs/nakama:3.43.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      build:
+        condition: service_completed_successfully
+    volumes:
+      - modules:/nakama/data/modules:ro
+      - ./server/local.yml:/nakama/data/local.yml:ro
+    # Values are passed as environment variables, not pasted into the script, so special
+    # characters cannot break the shell. The password also goes into a URL, so it is
+    # limited to URL-safe characters.
+    environment:
+      PG_PASSWORD: ${POSTGRES_PASSWORD:-localdb}
+      SERVER_KEY: ${NAKAMA_SERVER_KEY:-defaultkey}
+      HTTP_KEY: ${NAKAMA_HTTP_KEY:-defaulthttpkey}
+      CONSOLE_USERNAME: ${NAKAMA_CONSOLE_USERNAME:-admin}
+      CONSOLE_PASSWORD: ${NAKAMA_CONSOLE_PASSWORD:-password}
+      KIT_DEV_MODE: ${DEV_MODE:-false}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        case "$$PG_PASSWORD" in
+          ""|*[!A-Za-z0-9._~-]*)
+            echo "POSTGRES_PASSWORD must be non-empty and use only letters, digits and . _ ~ -" >&2
+            exit 1;;
+        esac
+        DB="postgres:$$PG_PASSWORD@postgres:5432/nakama?sslmode=disable"
+        /nakama/nakama migrate up --database.address "$$DB"
+        exec /nakama/nakama --config /nakama/data/local.yml \
+          --database.address "$$DB" \
+          --socket.server_key "$$SERVER_KEY" \
+          --runtime.http_key "$$HTTP_KEY" \
+          --console.username "$$CONSOLE_USERNAME" \
+          --console.password "$$CONSOLE_PASSWORD" \
+          --runtime.env "DEV_MODE=$$KIT_DEV_MODE"
+    ports:
+      - "127.0.0.1:${NAKAMA_API_PORT:-7350}:7350"
+      - "127.0.0.1:${NAKAMA_CONSOLE_PORT:-7351}:7351"
+    healthcheck:
+      test: ["CMD", "/nakama/nakama", "healthcheck"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  db:
+  modules:
+  npm-cache:

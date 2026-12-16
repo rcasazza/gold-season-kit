@@ -1,0 +1,9 @@
+# Non-secret Nakama settings for local development. Keys and passwords come from
+# environment variables in docker-compose.yml (see .env.example).
+logger:
+  level: INFO
+runtime:
+  # Resolved relative to runtime.path (default /nakama/data/modules).
+  js_entrypoint: build/index.js
+session:
+  token_expiry_sec: 7200

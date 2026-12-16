@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2022"],
+    "module": "commonjs",
+    "types": ["jest", "node"],
+    "noUnusedLocals": false
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"]
+}
