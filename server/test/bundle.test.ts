@@ -67,13 +67,13 @@ describe('built bundle', () => {
     expect(init().logger.lines).toEqual([
       'leaderboard gold_season_v1 ready (reset 0 0 * * 1 UTC)',
       'startup season check gold_season_v1: empty',
-      'gold-season-kit 0.1.0 loaded (dev mode: off)',
+      'gold-season-kit 0.1.1 loaded (dev mode: off)',
     ]);
   });
 
   it('logs dev mode on when DEV_MODE=true', () => {
     const lines = init({ DEV_MODE: 'true' }).logger.lines;
-    expect(lines.pop()).toBe('gold-season-kit 0.1.0 loaded (dev mode: on)');
+    expect(lines.pop()).toBe('gold-season-kit 0.1.1 loaded (dev mode: on)');
     expect(lines.pop()).toMatch(/^DEV_MODE is on: .*players can shift their own daily-reward date/);
   });
 

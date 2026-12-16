@@ -138,11 +138,40 @@ function checkLimits(readme) {
   return LIMIT_TERMS.filter(([, re]) => !re.test(limits)).map(([name]) => `README "Known limits" doesn't cover ${name}`);
 }
 
-function checkLicense(text) {
+// The Godot Asset Library needs a copyright line (year and holder) with the license text,
+// and the addon folder carries its own identical copy.
+function checkLicense(text, addonCopy) {
   const t = text || '';
-  if (!/^\s*Apache License\s*\n\s*Version 2\.0, January 2004/.test(t) || !t.includes('END OF TERMS AND CONDITIONS')) {
-    return ['LICENSE is not the Apache License 2.0 text'];
+  const m = /^Copyright (\d{4})(?:[-–]\d{4})? (\S.*)\n\s*\n([\s\S]*)$/.exec(t);
+  const errors = [];
+  if (!m) errors.push('LICENSE must start with "Copyright <year> <holder>" and a blank line');
+  // Judge the license text on its own, after any leading copyright paragraph, so one problem
+  // is reported once.
+  const body = m ? m[3] : t.replace(/^Copyright[^\n]*\n\s*\n/, '');
+  if (!/^\s*Apache License\s*\n\s*Version 2\.0, January 2004/.test(body) || !body.includes('END OF TERMS AND CONDITIONS')) {
+    errors.push('LICENSE is not the Apache License 2.0 text');
   }
+  if (addonCopy === undefined) errors.push(`${ADDON}/LICENSE is missing (copy LICENSE into the addon folder)`);
+  else if (addonCopy !== t) errors.push(`${ADDON}/LICENSE differs from LICENSE`);
+  return errors;
+}
+
+// Apache-2.0 section 4(d): the NOTICE file travels with the addon.
+function checkNotice(text, addonCopy) {
+  if (!text) return ['NOTICE is missing'];
+  if (addonCopy === undefined) return [`${ADDON}/NOTICE is missing (copy NOTICE into the addon folder)`];
+  return addonCopy === text ? [] : [`${ADDON}/NOTICE differs from NOTICE`];
+}
+
+// Godot Asset Library icon: PNG, square, at least 128x128 (read from the PNG header).
+function checkIcon(buf) {
+  if (!buf) return ['docs/icon.png is missing'];
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (buf.length < 24 || !buf.subarray(0, 8).equals(sig) || buf.toString('ascii', 12, 16) !== 'IHDR') return ['docs/icon.png is not a PNG'];
+  const w = buf.readUInt32BE(16);
+  const h = buf.readUInt32BE(20);
+  if (w !== h) return [`docs/icon.png must be square (is ${w}x${h})`];
+  if (w < 128) return [`docs/icon.png must be at least 128x128 (is ${w}x${h})`];
   return [];
 }
 
@@ -231,7 +260,7 @@ function listFiles(root) {
 function run(root, env = process.env) {
   const read = (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return undefined; } };
   const names = ['server/package.json', 'server/src/version.ts', `${ADDON}/plugin.cfg`, `${ADDON_COPY}/plugin.cfg`,
-    'CHANGELOG.md', 'docker-compose.yml', 'tools/fetch_godot_deps.sh', 'README.md', 'LICENSE', '.gitattributes', `${ADDON}/README.md`];
+    'CHANGELOG.md', 'docker-compose.yml', 'tools/fetch_godot_deps.sh', 'README.md', 'LICENSE', '.gitattributes', `${ADDON}/README.md`, `${ADDON}/LICENSE`, 'NOTICE', `${ADDON}/NOTICE`];
   const files = Object.fromEntries(names.map((n) => [n, read(n)]));
   const all = listFiles(root);
   // Fetched third-party addons are not ours to check.
@@ -249,9 +278,11 @@ function run(root, env = process.env) {
     ['pins', checkPins(files)],
     ['links', checkLinks(markdown, exists)],
     ['limits', checkLimits(files['README.md'])],
-    ['license', checkLicense(files['LICENSE'])],
+    ['license', checkLicense(files['LICENSE'], files[`${ADDON}/LICENSE`]).concat(checkNotice(files['NOTICE'], files[`${ADDON}/NOTICE`]))],
     ['wip', checkWip({ 'README.md': files['README.md'], [`${ADDON}/README.md`]: files[`${ADDON}/README.md`] })],
     ['line endings', checkAttributes(files['.gitattributes'])],
+    // The Asset Library loads the icon from GitHub, so it must be in the repository, not only on disk.
+    ['icon', all.includes('docs/icon.png') ? checkIcon(fs.readFileSync(path.join(root, 'docs/icon.png'))) : ['docs/icon.png is missing']],
     ['tag', checkTag(env, ((files['server/package.json'] || '').match(/"version"\s*:\s*"([^"]+)"/) || [])[1])],
     ['addon copy', checkAddonCopy(readTree(path.join(root, ADDON)), readTree(path.join(root, ADDON_COPY)))],
   ];
@@ -270,4 +301,4 @@ function main(argv = process.argv.slice(2), log = console.log) {
 
 if (require.main === module) process.exitCode = main();
 
-module.exports = { section, slug, anchors, checkVersions, checkPins, checkLinks, checkLimits, checkLicense, checkWip, checkAttributes, checkTag, checkAddonCopy, readTree, listFiles, run, main };
+module.exports = { section, slug, anchors, checkVersions, checkPins, checkLinks, checkLimits, checkLicense, checkNotice, checkIcon, checkWip, checkAttributes, checkTag, checkAddonCopy, readTree, listFiles, run, main };

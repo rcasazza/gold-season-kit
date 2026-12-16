@@ -46,13 +46,28 @@ function goodFiles() {
     'tools/fetch_godot_deps.sh': 'fetch https://github.com/heroiclabs/nakama-godot.git v3.4.0 abc\nfetch https://github.com/bitwes/Gut.git v9.7.1 def\n',
     'README.md': README,
     'LICENSE': LICENSE,
+    'godot/addons/season_kit/LICENSE': LICENSE,
+    'demo/gold_rush_lite/addons/season_kit/LICENSE': LICENSE,
+    'NOTICE': 'gold-season-kit\n',
+    'godot/addons/season_kit/NOTICE': 'gold-season-kit\n',
+    'demo/gold_rush_lite/addons/season_kit/NOTICE': 'gold-season-kit\n',
     '.gitattributes': '* text=auto eol=lf\n',
   };
 }
 
+function png(w, h) {
+  const b = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b, 0);
+  b.writeUInt32BE(13, 8);
+  b.write('IHDR', 12, 'ascii');
+  b.writeUInt32BE(w, 16);
+  b.writeUInt32BE(h, 20);
+  return b;
+}
+
 function fakeRepo(overrides = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'check-release-'));
-  const files = { ...goodFiles(), 'docs/demo.gif': 'GIF', 'godot/addons/season_kit/README.md': ADDON_README, 'demo/gold_rush_lite/addons/season_kit/README.md': ADDON_README, ...overrides };
+  const files = { ...goodFiles(), 'docs/demo.gif': 'GIF', 'docs/icon.png': png(256, 256), 'godot/addons/season_kit/README.md': ADDON_README, 'demo/gold_rush_lite/addons/season_kit/README.md': ADDON_README, ...overrides };
   for (const [f, text] of Object.entries(files)) {
     if (text === null) continue;
     fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
@@ -240,11 +255,50 @@ test('limits: the section ends at the next heading of the same level, not at a s
   assert.equal(c.section('## A\n\nx\n\n## B\n\ny', 'A').trim(), 'x');
 });
 
-test('license: Apache 2.0 passes; MIT, a truncated copy and a missing file fail', () => {
-  assert.deepEqual(c.checkLicense(LICENSE), []);
-  assert.equal(c.checkLicense('MIT License\n').length, 1);
-  assert.equal(c.checkLicense(LICENSE.slice(0, 2000)).length, 1);
-  assert.equal(c.checkLicense(undefined).length, 1);
+test('license: Apache 2.0 with a copyright line and an identical addon copy passes', () => {
+  assert.deepEqual(c.checkLicense(LICENSE, LICENSE), []);
+  const range = LICENSE.replace(/^Copyright 2026/, 'Copyright 2026-2027');
+  assert.deepEqual(c.checkLicense(range, range), []);
+});
+
+test('license: MIT, a truncated copy, no copyright line and a missing file fail', () => {
+  assert.deepEqual(c.checkLicense('MIT License\n', 'MIT License\n'), [
+    'LICENSE must start with "Copyright <year> <holder>" and a blank line', 'LICENSE is not the Apache License 2.0 text']);
+  const truncated = LICENSE.slice(0, 2000);
+  assert.deepEqual(c.checkLicense(truncated, truncated), ['LICENSE is not the Apache License 2.0 text']);
+  const bare = LICENSE.replace(/^Copyright[^\n]*\n\n/, '');
+  assert.deepEqual(c.checkLicense(bare, bare), ['LICENSE must start with "Copyright <year> <holder>" and a blank line']);
+  const noYear = LICENSE.replace(/^Copyright 2026/, 'Copyright');
+  assert.equal(c.checkLicense(noYear, noYear).length, 1);
+  assert.equal(c.checkLicense(undefined, undefined).length, 3);
+});
+
+test('notice: must exist and the addon copy must match', () => {
+  assert.deepEqual(c.checkNotice('n', 'n'), []);
+  assert.deepEqual(c.checkNotice(undefined, 'n'), ['NOTICE is missing']);
+  assert.deepEqual(c.checkNotice('n', undefined), ['godot/addons/season_kit/NOTICE is missing (copy NOTICE into the addon folder)']);
+  assert.deepEqual(c.checkNotice('n', 'm'), ['godot/addons/season_kit/NOTICE differs from NOTICE']);
+  const errors = errorsOf(fakeRepo({ 'godot/addons/season_kit/NOTICE': 'changed', 'demo/gold_rush_lite/addons/season_kit/NOTICE': 'changed' }));
+  assert.deepEqual(errors, ['godot/addons/season_kit/NOTICE differs from NOTICE']);
+});
+
+test('license: the addon copy must exist and match', () => {
+  assert.deepEqual(c.checkLicense(LICENSE, undefined), ['godot/addons/season_kit/LICENSE is missing (copy LICENSE into the addon folder)']);
+  assert.deepEqual(c.checkLicense(LICENSE, LICENSE + 'x'), ['godot/addons/season_kit/LICENSE differs from LICENSE']);
+});
+
+test('icon: a square PNG of 128px or more passes; others fail', () => {
+  assert.deepEqual(c.checkIcon(png(256, 256)), []);
+  assert.deepEqual(c.checkIcon(png(128, 128)), []);
+  assert.deepEqual(c.checkIcon(png(256, 128)), ['docs/icon.png must be square (is 256x128)']);
+  assert.deepEqual(c.checkIcon(png(64, 64)), ['docs/icon.png must be at least 128x128 (is 64x64)']);
+  assert.deepEqual(c.checkIcon(Buffer.from('GIF89a not a png at all......')), ['docs/icon.png is not a PNG']);
+  assert.deepEqual(c.checkIcon(Buffer.alloc(4)), ['docs/icon.png is not a PNG']);
+  assert.deepEqual(c.checkIcon(undefined), ['docs/icon.png is missing']);
+  assert.deepEqual(errorsOf(fakeRepo({ 'docs/icon.png': null })), ['docs/icon.png is missing']);
+  const ignored = fakeRepo({ '.gitignore': 'docs/icon.png\n' });
+  spawnSync('git', ['init', '-q'], { cwd: ignored });
+  assert.deepEqual(errorsOf(ignored), ['docs/icon.png is missing'], 'an ignored icon would 404 on GitHub');
 });
 
 test('wip: unfinished wording in either README fails; clean READMEs pass', () => {

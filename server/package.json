@@ -1,6 +1,6 @@
 {
   "name": "gold-season-kit-server",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Nakama TypeScript module for the season and rewards kit",
   "main": "build/index.js",
   "scripts": {

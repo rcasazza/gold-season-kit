@@ -4,11 +4,13 @@ Free, open-source weekly seasons, rank rewards and daily streaks for [Nakama](ht
 
 ![Gold Rush Lite demo: play a round, see your rank, claim the season reward and the daily reward](docs/demo.gif)
 
-- **Seasons that pay out exactly once.** The leaderboard resets every week. Every player gets a reward by final rank, also for a season that ended while the server was down, and a claim pays the wallet once even if it is retried.
+- **Seasons that pay out exactly once.** The leaderboard resets every week. Every player gets a reward by final rank, including for the latest season that ended while the server was down (older missed seasons take one `season_settle` call), and a claim pays the wallet once even if it is retried.
 - **Daily streaks without double claims.** One claim per UTC day, a 7-day streak, and parallel claims pay once.
 - **A drop-in Godot panel.** A GDScript client and a season panel scene that shows standings, rewards and the daily reward button, and stays usable when the server is down.
 
 Apache-2.0. A Nakama server module in TypeScript, a Godot 4 addon and a small demo game. Nakama is a trademark of Heroic Labs; this project is not affiliated with Heroic Labs.
+
+Written largely with Claude Code (an AI coding assistant) under the maintainer's direction, then reviewed and tested; the [design notes](docs/design/) record each step's reviews and test results.
 
 ## Quick start (about 15 minutes)
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.1 - 2026-12-16
+
+**Packaging**
+- The addon zip now holds only `addons/season_kit/`, with LICENSE and NOTICE inside the addon folder. Unzipping it, or installing it through the Godot Asset Library, writes nothing else into your project.
+- LICENSE starts with a copyright line, which the Asset Library requires.
+- Added an icon for the Asset Library (`docs/icon.png`).
+
+No server or addon code changed; only version numbers and the files above.
+
 ## 0.1.0 - 2026-12-16
 
 First release.
