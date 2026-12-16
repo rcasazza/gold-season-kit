@@ -1,5 +1,8 @@
+import { getConfig } from './config';
 import { isDevMode } from './env';
 import { helloRpc } from './hello';
+import { ensureLeaderboards } from './leaderboard';
+import { seasonInfoRpc, seasonSubmitRpc } from './season';
 import { KIT_VERSION } from './version';
 
 // Nakama finds RPC handlers by reading this function's source: every
@@ -10,10 +13,14 @@ import { KIT_VERSION } from './version';
 function InitModule(
   ctx: nkruntime.Context,
   logger: nkruntime.Logger,
-  _nk: nkruntime.Nakama,
+  nk: nkruntime.Nakama,
   initializer: nkruntime.Initializer,
 ): void {
+  // Throws on invalid config or a leaderboard with unexpected settings, so Nakama stops.
+  ensureLeaderboards(nk, logger, getConfig(), ctx.env);
   initializer.registerRpc('hello', helloRpc);
+  initializer.registerRpc('season_info', seasonInfoRpc);
+  initializer.registerRpc('season_submit', seasonSubmitRpc);
   logger.info('gold-season-kit %s loaded (dev mode: %s)', KIT_VERSION, isDevMode(ctx.env) ? 'on' : 'off');
 }
 

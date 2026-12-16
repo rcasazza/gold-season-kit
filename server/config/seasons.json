@@ -1,0 +1,10 @@
+{
+  "season": {
+    "leaderboard_id": "gold_season_v1",
+    "reset_cron": "0 0 * * 1",
+    "test_leaderboard_id": "gold_season_test_v1",
+    "test_reset_cron": "* * * * *"
+  },
+  "submit": { "min_gold": 1, "max_gold": 50, "min_interval_ms": 1000 },
+  "info": { "top_count": 20 }
+}

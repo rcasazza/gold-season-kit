@@ -3,16 +3,18 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vm from 'vm';
-import { makeCtx, makeLogger, nk } from './helpers';
+import { FakeNakama } from './fakeNakama';
+import { makeCtx, makeLogger } from './helpers';
 
 const BUNDLE = path.join(__dirname, '..', 'build', 'index.js');
 
 type Registered = { id: string; fn: Function };
 
-const SRC = path.join(__dirname, '..', 'src');
+// Everything compiled into the bundle: TypeScript source and the season config.
+const INPUT_DIRS = ['src', 'config'].map((d) => path.join(__dirname, '..', d));
 
 function newestSourceMtime(): number {
-  return Math.max(...fs.readdirSync(SRC).map((f) => fs.statSync(path.join(SRC, f)).mtimeMs));
+  return Math.max(...INPUT_DIRS.flatMap((dir) => fs.readdirSync(dir).map((f) => fs.statSync(path.join(dir, f)).mtimeMs)));
 }
 
 function loadBundle() {
@@ -20,14 +22,15 @@ function loadBundle() {
     throw new Error('build/index.js missing: run `npm run build` first');
   }
   if (fs.statSync(BUNDLE).mtimeMs < newestSourceMtime()) {
-    throw new Error('build/index.js is older than src/: run `npm run build` (npm test does this)');
+    throw new Error('build/index.js is older than src/ or config/: run `npm run build` (npm test does this)');
   }
   const context = vm.createContext({});
   new vm.Script(fs.readFileSync(BUNDLE, 'utf8'), { filename: 'index.js' }).runInContext(context);
   return context as { InitModule?: Function; helloRpc?: Function };
 }
 
-function init(env: Record<string, string> = {}) {
+function init(env: Record<string, string> = {}, fake = new FakeNakama()) {
+  const nk = fake.asNk();
   const sandbox = loadBundle();
   const rpcs: Registered[] = [];
   const initializer = {
@@ -35,7 +38,7 @@ function init(env: Record<string, string> = {}) {
   };
   const logger = makeLogger();
   sandbox.InitModule!(makeCtx({ env }), logger, nk, initializer);
-  return { sandbox, rpcs, logger };
+  return { sandbox, rpcs, logger, fake, nk };
 }
 
 describe('built bundle', () => {
@@ -44,24 +47,29 @@ describe('built bundle', () => {
   });
 
   it('registers exactly the expected RPCs', () => {
-    expect(init().rpcs.map((r) => r.id)).toEqual(['hello']);
+    expect(init().rpcs.map((r) => r.id)).toEqual(['hello', 'season_info', 'season_submit']);
   });
 
   it('registers top-level functions (Nakama looks handlers up by global name)', () => {
     const { sandbox, rpcs } = init();
-    expect(rpcs[0].fn).toBe(sandbox.helloRpc);
+    const s = sandbox as Record<string, unknown>;
+    expect(rpcs.map((r) => r.fn)).toEqual([s.helloRpc, s.seasonInfoRpc, s.seasonSubmitRpc]);
   });
 
   it('logs the version and dev mode off by default', () => {
-    expect(init().logger.lines).toEqual(['gold-season-kit 0.1.0 loaded (dev mode: off)']);
+    expect(init().logger.lines).toEqual([
+      'leaderboard gold_season_v1 ready (reset 0 0 * * 1 UTC)',
+      'gold-season-kit 0.1.0 loaded (dev mode: off)',
+    ]);
   });
 
   it('logs dev mode on when DEV_MODE=true', () => {
-    expect(init({ DEV_MODE: 'true' }).logger.lines).toEqual(['gold-season-kit 0.1.0 loaded (dev mode: on)']);
+    expect(init({ DEV_MODE: 'true' }).logger.lines.pop()).toBe('gold-season-kit 0.1.0 loaded (dev mode: on)');
   });
 
   it('the bundled hello RPC answers', () => {
     const { rpcs } = init();
+    const { nk } = init();
     const out = JSON.parse(rpcs[0].fn(makeCtx(), makeLogger(), nk, '{"name":"Ada"}'));
     expect(out.message).toBe('hello Ada');
   });
@@ -70,10 +78,34 @@ describe('built bundle', () => {
     const { rpcs } = init();
     let thrown: unknown;
     try {
-      rpcs[0].fn(makeCtx(), makeLogger(), nk, '{"name":5}');
+      rpcs[0].fn(makeCtx(), makeLogger(), init().nk, '{"name":5}');
     } catch (e) {
       thrown = e;
     }
     expect(thrown).toEqual({ code: 3, message: 'name must be a string' });
+  });
+
+  it('InitModule creates only the weekly leaderboard in production', () => {
+    expect([...init().fake.boards.keys()]).toEqual(['gold_season_v1']);
+  });
+
+  it('InitModule also creates the per-minute test leaderboard in dev mode', () => {
+    expect([...init({ DEV_MODE: 'true' }).fake.boards.keys()]).toEqual(['gold_season_v1', 'gold_season_test_v1']);
+  });
+
+  it('InitModule throws (Nakama refuses to start) when a leaderboard has other settings', () => {
+    const fake = new FakeNakama();
+    fake.leaderboardCreate('gold_season_v1', true, 'descending', 'best', '0 0 * * 1', null, true);
+    expect(() => init({}, fake)).toThrow(/gold_season_v1 already exists with different settings/);
+  });
+
+  it('the bundled season RPCs submit and report', () => {
+    const { rpcs, nk } = init({ DEV_MODE: 'true' });
+    const byId = Object.fromEntries(rpcs.map((r) => [r.id, r.fn]));
+    const ctx = makeCtx({ userId: 'u1', username: 'Ada', env: { DEV_MODE: 'true' } });
+    const sub = JSON.parse(byId.season_submit(ctx, makeLogger(), nk, '{"gold":7}'));
+    expect(sub).toEqual(expect.objectContaining({ score: 7, rank: 1, season_id: 'gold_season_test_v1' }));
+    const out = JSON.parse(byId.season_info(ctx, makeLogger(), nk, ''));
+    expect(out.me).toEqual({ rank: 1, score: 7 });
   });
 });
