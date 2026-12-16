@@ -5,6 +5,35 @@
     "test_leaderboard_id": "gold_season_test_v1",
     "test_reset_cron": "* * * * *"
   },
-  "submit": { "min_gold": 1, "max_gold": 50, "min_interval_ms": 1000 },
-  "info": { "top_count": 20 }
+  "submit": {
+    "min_gold": 1,
+    "max_gold": 50,
+    "min_interval_ms": 1000
+  },
+  "info": {
+    "top_count": 20
+  },
+  "rewards": {
+    "currency": "gold",
+    "tiers": [
+      {
+        "max_rank": 1,
+        "gold": 500
+      },
+      {
+        "max_rank": 3,
+        "gold": 300
+      },
+      {
+        "max_rank": 10,
+        "gold": 150
+      },
+      {
+        "max_rank": 50,
+        "gold": 75
+      }
+    ],
+    "participation_gold": 25,
+    "notification_code": 100
+  }
 }

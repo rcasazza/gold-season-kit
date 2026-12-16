@@ -2,7 +2,9 @@ import { getConfig } from './config';
 import { isDevMode } from './env';
 import { helloRpc } from './hello';
 import { ensureLeaderboards } from './leaderboard';
+import { seasonClaimRpc } from './claim';
 import { seasonInfoRpc, seasonSubmitRpc } from './season';
+import { onLeaderboardReset, seasonSettleRpc, settleOnStartup } from './settle';
 import { KIT_VERSION } from './version';
 
 // Nakama finds RPC handlers by reading this function's source: every
@@ -21,6 +23,11 @@ function InitModule(
   initializer.registerRpc('hello', helloRpc);
   initializer.registerRpc('season_info', seasonInfoRpc);
   initializer.registerRpc('season_submit', seasonSubmitRpc);
+  initializer.registerRpc('season_claim', seasonClaimRpc);
+  initializer.registerRpc('season_settle', seasonSettleRpc);
+  initializer.registerLeaderboardReset(onLeaderboardReset);
+  // Settles a season that ended while the server was down. Never throws.
+  settleOnStartup(nk, logger, ctx.env);
   logger.info('gold-season-kit %s loaded (dev mode: %s)', KIT_VERSION, isDevMode(ctx.env) ? 'on' : 'off');
 }
 

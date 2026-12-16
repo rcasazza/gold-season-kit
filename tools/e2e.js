@@ -9,6 +9,8 @@
 const { test, before, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+const path = require('node:path');
 
 const BASE = process.env.NAKAMA_URL || 'http://127.0.0.1:7350';
 const SERVER_KEY = process.env.NAKAMA_SERVER_KEY || 'defaultkey';
@@ -322,7 +324,161 @@ describe('season (DEV_MODE=true)', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Season end and rewards (milestone 3): T6, T7 and T10.
+// ---------------------------------------------------------------------------
+
+const NOTIFICATION_CODE = 100;
+
+async function notificationsFor(p, rewardId) {
+  // The default page size is 1, which would hide duplicates.
+  const res = await request('GET', '/v2/notification?limit=100', { headers: { Authorization: 'Bearer ' + p.token } });
+  assert.equal(res.status, 200, res.text);
+  return (res.json.notifications || [])
+    .filter((n) => n.code === NOTIFICATION_CODE)
+    .map((n) => ({ ...n, content: JSON.parse(n.content) }))
+    .filter((n) => n.content.reward_id === rewardId);
+}
+
+async function walletGold(p) {
+  const res = await request('GET', '/v2/account', { headers: { Authorization: 'Bearer ' + p.token } });
+  assert.equal(res.status, 200, res.text);
+  return JSON.parse(res.json.wallet || '{}').gold || 0;
+}
+
+async function settle(input) {
+  const res = await serverRpc('season_settle', JSON.stringify(input));
+  assert.equal(res.status, 200, res.text);
+  return res.result.results;
+}
+
+// Polls season_settle for a period until something has settled it.
+async function waitSettled(leaderboardId, expiry, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    const res = await serverRpc('season_settle', JSON.stringify({ leaderboard_id: leaderboardId, expiry }));
+    if (res.status === 200) {
+      last = res.result.results[0];
+      if (last.status === 'already_settled') return last;
+    }
+    await sleep(500);
+  }
+  assert.fail('period ' + leaderboardId + ':' + expiry + ' not settled; last: ' + JSON.stringify(last));
+}
+
+describe('season end and rewards (DEV_MODE=true)', () => {
+  test('T6 and T7: the reset hook settles, rewards and notifies; claims pay exactly once', async (t) => {
+    if (!requireDevMode(t)) return;
+    const a = await newPlayer();
+    const b = await newPlayer();
+    const c = await newPlayer();
+    await freshPeriod(a, { always: true });
+    assert.equal((await rpc('season_submit', a.token, { gold: 10 })).status, 200);
+    assert.equal((await rpc('season_submit', b.token, { gold: 5 })).status, 200);
+    const before = await seasonInfo(a);
+    const expiry = before.ends_at;
+    const rewardId = TEST_SEASON + ':' + expiry;
+
+    // T6: wait for the reset; the hook settles the period.
+    await sleep((before.ends_at - before.server_time + 2) * 1000);
+    const settled = await waitSettled(TEST_SEASON, expiry);
+    assert.equal(settled.source, 'hook');
+
+    const infoA = await seasonInfo(a);
+    const infoB = await seasonInfo(b);
+    assert.equal(infoA.me, null, 'new period starts at no score');
+    assert.deepEqual(infoA.pending_rewards, [{ reward_id: rewardId, season_id: TEST_SEASON, ends_at: expiry, rank: 1, score: 10, gold: 500, currency: 'gold' }]);
+    assert.deepEqual(infoB.pending_rewards.map((r) => [r.reward_id, r.rank, r.gold]), [[rewardId, 2, 300]]);
+    assert.deepEqual((await seasonInfo(c)).pending_rewards, []);
+
+    const notesA = await notificationsFor(a, rewardId);
+    assert.equal(notesA.length, 1, JSON.stringify(notesA));
+    assert.equal(notesA[0].subject, 'Season ended');
+    assert.equal(notesA[0].persistent, true);
+    assert.deepEqual(notesA[0].content, { reward_id: rewardId, season_id: TEST_SEASON, expiry, rank: 1, score: 10, gold: 500, currency: 'gold' });
+    assert.equal((await notificationsFor(b, rewardId)).length, 1);
+    assert.equal((await notificationsFor(c, rewardId)).length, 0);
+
+    // T7: claims.
+    const claimA = await rpc('season_claim', a.token, { reward_id: rewardId });
+    assert.equal(claimA.status, 200, claimA.text);
+    assert.deepEqual(claimA.result, { reward_id: rewardId, granted: 500, currency: 'gold', balance: 500 });
+    assert.equal(await walletGold(a), 500);
+    assertModuleError(await rpc('season_claim', a.token, { reward_id: rewardId }), 409, 6, 'reward already claimed');
+    assert.equal(await walletGold(a), 500);
+    assertModuleError(await rpc('season_claim', c.token, { reward_id: rewardId }), 404, 5, 'reward not found');
+    assert.equal(await walletGold(c), 0);
+    const claimB = await rpc('season_claim', b.token, { reward_id: rewardId });
+    assert.equal(claimB.status, 200, claimB.text);
+    assert.equal(claimB.result.balance, 300);
+    assert.deepEqual((await seasonInfo(a)).pending_rewards, []);
+
+    // A second settlement attempt changes nothing and sends no more notifications.
+    assert.equal((await settle({ leaderboard_id: TEST_SEASON, expiry }))[0].status, 'already_settled');
+    assert.equal((await notificationsFor(a, rewardId)).length, 1);
+    assert.equal(await walletGold(a), 500);
+  });
+
+  test('T7b: malformed and unknown reward ids', async (t) => {
+    if (!requireDevMode(t)) return;
+    const e = await newPlayer();
+    assertModuleError(await rpc('season_claim', e.token, { reward_id: 'nope' }), 400, 3, 'reward_id must look like <season_id>:<end_time>');
+    assertModuleError(await rpc('season_claim', e.token, {}), 400, 3, 'reward_id must look like <season_id>:<end_time>');
+    assertModuleError(await rpc('season_claim', e.token, { reward_id: TEST_SEASON + ':1' }), 404, 5, 'reward not found');
+  });
+
+  test('season_settle rejects bad input', async (t) => {
+    if (!requireDevMode(t)) return;
+    const info = await seasonInfo(player);
+    assertModuleError(await serverRpc('season_settle', JSON.stringify({ leaderboard_id: TEST_SEASON, expiry: info.ends_at })), 400, 3,
+      'expiry must be the end time of a finished period of ' + TEST_SEASON);
+    assertModuleError(await serverRpc('season_settle', JSON.stringify({ leaderboard_id: 'other', expiry: 1 })), 400, 3,
+      'leaderboard_id must be one of: ' + WEEKLY_SEASON + ', ' + TEST_SEASON);
+  });
+
+  // Stops Nakama across a reset, so the hook never fires; the startup check must settle it.
+  // Needs Docker access: run with E2E_DOCKER=1 from the repository.
+  test('T10: a season that ends while the server is down is settled at startup', { timeout: 240000 }, async (t) => {
+    if (!requireDevMode(t)) return;
+    if (process.env.E2E_DOCKER !== '1') return t.skip('set E2E_DOCKER=1 to let the test stop and start Nakama');
+    const compose = (...args) => execFileSync('docker', ['compose', ...args], { cwd: path.join(__dirname, '..'), stdio: 'pipe' });
+
+    const d = await newPlayer();
+    await freshPeriod(d, { always: true });
+    assert.equal((await rpc('season_submit', d.token, { gold: 10 })).status, 200);
+    const info = await seasonInfo(d);
+    const expiry = info.ends_at;
+    const rewardId = TEST_SEASON + ':' + expiry;
+    // Server clock = local clock + offset.
+    const offsetMs = info.server_time * 1000 - Date.now();
+    const serverNowMs = () => Date.now() + offsetMs;
+
+    await sleep(expiry * 1000 - 15000 - serverNowMs());
+    compose('stop', 'nakama');
+    try {
+      assert.ok(serverNowMs() < expiry * 1000 - 2000, 'Nakama must be down before the reset');
+      await sleep(expiry * 1000 + 2000 - serverNowMs());
+    } finally {
+      // Always bring Nakama back, so a failure here does not break every later test.
+      compose('start', 'nakama');
+      await waitForServer();
+    }
+    assert.ok(serverNowMs() < (expiry + 50) * 1000, 'Nakama must start within the next period for the startup check to cover it');
+
+    const result = (await settle({ leaderboard_id: TEST_SEASON, expiry }))[0];
+    assert.deepEqual(result, { leaderboard_id: TEST_SEASON, expiry, status: 'already_settled', source: 'startup' });
+    assert.equal((await settle({ leaderboard_id: TEST_SEASON, expiry }))[0].status, 'already_settled');
+    assert.deepEqual((await seasonInfo(d)).pending_rewards.map((r) => [r.reward_id, r.gold]), [[rewardId, 500]]);
+    assert.equal((await notificationsFor(d, rewardId)).length, 1);
+  });
+});
+
 describe('season (any mode)', () => {
+  test('season_settle is refused for players', async () => {
+    assertModuleError(await rpc('season_settle', player.token, {}), 403, 7, 'season_settle is server-only');
+  });
+
   test('server calls (http_key) to player RPCs are refused', async () => {
     for (const id of ['season_submit', 'season_info']) {
       assertModuleError(await serverRpc(id, '{"gold":5}'), 403, 7, 'a player session is required');

@@ -14,6 +14,12 @@ describe('validateConfig', () => {
       season: { leaderboard_id: 'gold_season_v1', reset_cron: '0 0 * * 1', test_leaderboard_id: 'gold_season_test_v1', test_reset_cron: '* * * * *' },
       submit: { min_gold: 1, max_gold: 50, min_interval_ms: 1000 },
       info: { top_count: 20 },
+      rewards: {
+        currency: 'gold',
+        tiers: [{ max_rank: 1, gold: 500 }, { max_rank: 3, gold: 300 }, { max_rank: 10, gold: 150 }, { max_rank: 50, gold: 75 }],
+        participation_gold: 25,
+        notification_code: 100,
+      },
     });
   });
 
@@ -29,6 +35,12 @@ describe('validateConfig', () => {
     ['top_count 100', (c: any) => { c.info.top_count = 100; }],
     ['max_gold 1000000', (c: any) => { c.submit.max_gold = 1000000; }],
     ['64-char id', (c: any) => { c.season.leaderboard_id = 'a'.repeat(64); }],
+    ['one tier', (c: any) => { c.rewards.tiers = [{ max_rank: 1, gold: 1 }]; }],
+    ['20 tiers', (c: any) => { c.rewards.tiers = Array.from({ length: 20 }, (_, i) => ({ max_rank: i + 1, gold: 100 })); }],
+    ['equal gold in tiers', (c: any) => { c.rewards.tiers[1].gold = 500; }],
+    ['participation 0', (c: any) => { c.rewards.participation_gold = 0; }],
+    ['notification code 1 and 10000', (c: any) => { c.rewards.notification_code = 10000; }],
+    ['32-char currency', (c: any) => { c.rewards.currency = 'c'.repeat(32); }],
   ])('accepts boundary: %s', (_l, fn) => {
     expect(() => validateConfig(mutate(fn))).not.toThrow();
   });
@@ -57,6 +69,21 @@ describe('validateConfig', () => {
     ['interval too big', (c: any) => { c.submit.min_interval_ms = 60001; }, /min_interval_ms/],
     ['top_count 0', (c: any) => { c.info.top_count = 0; }, /info.top_count/],
     ['top_count 101', (c: any) => { c.info.top_count = 101; }, /info.top_count/],
+    ['missing rewards', (c: any) => { delete c.rewards; }, /rewards must be an object/],
+    ['currency uppercase', (c: any) => { c.rewards.currency = 'Gold'; }, /rewards.currency must match/],
+    ['currency too long', (c: any) => { c.rewards.currency = 'c'.repeat(33); }, /rewards.currency/],
+    ['tiers not a list', (c: any) => { c.rewards.tiers = {}; }, /rewards.tiers must be a list of 1 to 20/],
+    ['no tiers', (c: any) => { c.rewards.tiers = []; }, /rewards.tiers must be a list/],
+    ['21 tiers', (c: any) => { c.rewards.tiers = Array.from({ length: 21 }, (_, i) => ({ max_rank: i + 1, gold: 1 })); }, /rewards.tiers must be a list/],
+    ['tier not an object', (c: any) => { c.rewards.tiers[1] = 5; }, /rewards.tiers\[1\] must be an object/],
+    ['first tier not rank 1', (c: any) => { c.rewards.tiers[0].max_rank = 2; }, /rewards.tiers\[0\].max_rank must be 1/],
+    ['ranks not increasing', (c: any) => { c.rewards.tiers[2].max_rank = 3; }, /rewards.tiers\[2\].max_rank must be greater/],
+    ['gold increasing', (c: any) => { c.rewards.tiers[2].gold = 301; }, /rewards.tiers\[2\].gold must not exceed/],
+    ['tier gold 0', (c: any) => { c.rewards.tiers[3].gold = 0; }, /rewards.tiers\[3\].gold must be an integer/],
+    ['tier rank fraction', (c: any) => { c.rewards.tiers[1].max_rank = 2.5; }, /rewards.tiers\[1\].max_rank/],
+    ['negative participation', (c: any) => { c.rewards.participation_gold = -1; }, /rewards.participation_gold/],
+    ['notification code 0', (c: any) => { c.rewards.notification_code = 0; }, /rewards.notification_code must be an integer from 1 to 10000/],
+    ['notification code too big', (c: any) => { c.rewards.notification_code = 10001; }, /rewards.notification_code/],
   ])('rejects %s', (_l, fn, message) => {
     const input = typeof fn === 'function' && fn.length === 0 ? (fn as () => unknown)() : mutate(fn as (c: any) => void);
     expect(() => validateConfig(input)).toThrow(message as RegExp);

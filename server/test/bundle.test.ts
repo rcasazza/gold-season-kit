@@ -33,12 +33,14 @@ function init(env: Record<string, string> = {}, fake = new FakeNakama()) {
   const nk = fake.asNk();
   const sandbox = loadBundle();
   const rpcs: Registered[] = [];
+  const hooks: Function[] = [];
   const initializer = {
     registerRpc: (id: string, fn: Function) => rpcs.push({ id, fn }),
+    registerLeaderboardReset: (fn: Function) => hooks.push(fn),
   };
   const logger = makeLogger();
   sandbox.InitModule!(makeCtx({ env }), logger, nk, initializer);
-  return { sandbox, rpcs, logger, fake, nk };
+  return { sandbox, rpcs, hooks, logger, fake, nk };
 }
 
 describe('built bundle', () => {
@@ -47,18 +49,24 @@ describe('built bundle', () => {
   });
 
   it('registers exactly the expected RPCs', () => {
-    expect(init().rpcs.map((r) => r.id)).toEqual(['hello', 'season_info', 'season_submit']);
+    expect(init().rpcs.map((r) => r.id)).toEqual(['hello', 'season_info', 'season_submit', 'season_claim', 'season_settle']);
   });
 
   it('registers top-level functions (Nakama looks handlers up by global name)', () => {
     const { sandbox, rpcs } = init();
     const s = sandbox as Record<string, unknown>;
-    expect(rpcs.map((r) => r.fn)).toEqual([s.helloRpc, s.seasonInfoRpc, s.seasonSubmitRpc]);
+    expect(rpcs.map((r) => r.fn)).toEqual([s.helloRpc, s.seasonInfoRpc, s.seasonSubmitRpc, s.seasonClaimRpc, s.seasonSettleRpc]);
+  });
+
+  it('registers the reset hook as a top-level function', () => {
+    const { sandbox, hooks } = init();
+    expect(hooks).toEqual([(sandbox as Record<string, unknown>).onLeaderboardReset]);
   });
 
   it('logs the version and dev mode off by default', () => {
     expect(init().logger.lines).toEqual([
       'leaderboard gold_season_v1 ready (reset 0 0 * * 1 UTC)',
+      'startup season check gold_season_v1: empty',
       'gold-season-kit 0.1.0 loaded (dev mode: off)',
     ]);
   });
@@ -107,5 +115,26 @@ describe('built bundle', () => {
     expect(sub).toEqual(expect.objectContaining({ score: 7, rank: 1, season_id: 'gold_season_test_v1' }));
     const out = JSON.parse(byId.season_info(ctx, makeLogger(), nk, ''));
     expect(out.me).toEqual({ rank: 1, score: 7 });
+  });
+
+  it('InitModule settles a season that ended while the server was down', () => {
+    const fake = new FakeNakama();
+    fake.leaderboardCreate('gold_season_v1', true, 'descending', 'increment', '0 0 * * 1', { kit_settings: 'authoritative=1;sort=desc;op=increment;cron=0 0 * * 1;rank=1' }, true);
+    fake.leaderboardRecordWrite('gold_season_v1', 'u1', 'Ada', 40, 0, undefined, 'increment');
+    const ended = fake.endPeriod();
+    const { logger } = init({}, fake);
+    expect(logger.lines).toContain('startup season check gold_season_v1: settled');
+    expect(fake.storage.get(fake.sk('season_rewards', 'gold_season_v1:' + ended, 'u1'))!.value.gold).toBe(500);
+  });
+
+  it('InitModule still starts when the startup settlement fails', () => {
+    const fake = new FakeNakama();
+    fake.leaderboardCreate('gold_season_v1', true, 'descending', 'increment', '0 0 * * 1', { kit_settings: 'authoritative=1;sort=desc;op=increment;cron=0 0 * * 1;rank=1' }, true);
+    fake.leaderboardRecordWrite('gold_season_v1', 'u1', 'Ada', 40, 0, undefined, 'increment');
+    fake.endPeriod();
+    fake.storageRead = () => { throw new Error('db down'); };
+    const { logger, rpcs } = init({}, fake);
+    expect(logger.lines).toContain('startup season check gold_season_v1 failed: db down (run season_settle to retry)');
+    expect(rpcs).toHaveLength(5);
   });
 });

@@ -2,7 +2,7 @@
 
 Free, open-source seasons and daily streaks for [Nakama](https://heroiclabs.com/nakama/) and Godot 4.
 
-> Work in progress: milestone 2. Players can add gold to a weekly season leaderboard and read the standings. Season-end rewards, daily rewards, the Godot addon and the demo come in later milestones.
+> Work in progress: milestone 3. Weekly season leaderboard, season-end rewards and claims work. Daily rewards, the Godot addon and the demo come in later milestones.
 
 ## Requirements
 
@@ -35,6 +35,30 @@ Settings live in `server/config/seasons.json` and are compiled into the module, 
 - `season_info` returns the season's start and end times, the caller's rank and score, and the top 20.
 - Nakama never changes an existing leaderboard. If you change a season's cron, give it a new id (for example `gold_season_v2`). The module refuses to start if an existing leaderboard's settings don't match the config.
 
+### Season end and rewards
+
+When a season ends, the kit gives every player a reward entry by final rank (default: 1st 500 gold, 2nd–3rd 300, 4th–10th 150, 11th–50th 75, anyone else who scored 25) and sends a persistent "Season ended" notification. Equal scores share a rank, so ties always get the same reward. Players see unclaimed rewards in `season_info` and claim them with `season_claim {"reward_id"}`, which pays the gold into their Nakama wallet exactly once (the claim record and wallet update are one database transaction).
+
+Seasons are settled three ways, and settling twice is harmless:
+
+1. Nakama's leaderboard reset hook, at the moment the season ends.
+2. At startup, for the most recent season that ended while the server was down (Nakama does not run reset hooks for resets it missed).
+3. `season_settle`, a server-only RPC (call it with the http key) for anything else:
+
+```bash
+curl -X POST "http://127.0.0.1:7350/v2/rpc/season_settle?http_key=defaulthttpkey&unwrap" -d '{}'
+curl -X POST "http://127.0.0.1:7350/v2/rpc/season_settle?http_key=defaulthttpkey&unwrap" \
+  -d '{"leaderboard_id":"gold_season_v1","expiry":1766361600}'
+```
+
+Known limits:
+
+- The kit targets a single Nakama node.
+- A score submitted in the last instant before a reset can be committed after the season is settled and miss its reward.
+- If the server was down for more than one reset, only the latest missed season is settled automatically; settle older ones with `season_settle` and their end time.
+- A reset that happens while Nakama is starting up is missed by both the hook and the startup check; run `season_settle {}` after a restart near a reset.
+- Notifications lost to a crash during settlement are not resent. The rewards themselves are not affected.
+
 `DEV_MODE=true` switches the RPCs to a test season that resets every minute. It is for local testing only: Nakama keeps every period's records, and that season creates 1,440 periods a day. The test leaderboard is only created when dev mode is on, but once created it stays in the database; delete it from the Nakama console if a database that ran in dev mode goes to production.
 
 ## Tests
@@ -48,7 +72,7 @@ cd ..
 node --test tools/e2e.js    # end-to-end tests against the running stack
 ```
 
-The runner asks the server whether dev mode is on. The season tests need the stack started with `DEV_MODE=true` and are skipped otherwise; they wait for fresh one-minute periods, so a full run takes about a minute.
+The runner asks the server whether dev mode is on. The season tests need the stack started with `DEV_MODE=true` and are skipped otherwise; they wait for fresh one-minute periods, so a full run takes a few minutes. The missed-reset test (T10) stops and starts the Nakama container; it runs only with `E2E_DOCKER=1`.
 
 If you changed `NAKAMA_API_PORT`, run the e2e tests with `NAKAMA_URL=http://127.0.0.1:<port>`.
 

@@ -1,4 +1,5 @@
 import { requireUserId } from './auth';
+import { pendingRewards } from './claim';
 import { activeSeason, getConfig, KitConfig } from './config';
 import { Code, rpcError } from './errors';
 import { isStorageVersionConflict, OVERRIDE_INCREMENT, rankOrNull } from './nakama';
@@ -121,6 +122,6 @@ export function seasonInfoRpc(ctx: nkruntime.Context, _logger: nkruntime.Logger,
     server_time: Math.floor(Date.now() / 1000),
     me: owner ? { rank: rankOrNull(owner.rank), score: owner.score } : null,
     top: top,
-    pending_rewards: [],
+    pending_rewards: pendingRewards(nk, userId),
   });
 }
