@@ -9,6 +9,8 @@ const c = require('../check_release.js');
 const REPO = path.join(__dirname, '..', '..');
 const SCRIPT = path.join(__dirname, '..', 'check_release.js');
 const LICENSE = fs.readFileSync(path.join(REPO, 'LICENSE'), 'utf8');
+// CI sets GITHUB_REF_TYPE/NAME on tag builds; fixture repos must not see the real tag.
+const CLEAN_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GITHUB_REF')));
 
 const README = `# kit
 
@@ -91,9 +93,9 @@ test('the real repository passes', () => {
 });
 
 test('CLI exits 0 on a good repo and 1 with every problem listed on a bad one', () => {
-  const good = spawnSync(process.execPath, [SCRIPT, fakeRepo()], { encoding: 'utf8' });
+  const good = spawnSync(process.execPath, [SCRIPT, fakeRepo()], { encoding: 'utf8', env: CLEAN_ENV });
   assert.equal(good.status, 0, good.stdout);
-  const bad = spawnSync(process.execPath, [SCRIPT, fakeRepo({ LICENSE: 'MIT License', 'README.md': 'Work in progress', '.gitattributes': null })], { encoding: 'utf8' });
+  const bad = spawnSync(process.execPath, [SCRIPT, fakeRepo({ LICENSE: 'MIT License', 'README.md': 'Work in progress', '.gitattributes': null })], { encoding: 'utf8', env: CLEAN_ENV });
   assert.equal(bad.status, 1);
   assert.match(bad.stdout, /FAIL license/);
   assert.match(bad.stdout, /FAIL wip/);
