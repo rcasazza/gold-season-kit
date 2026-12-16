@@ -57,8 +57,31 @@ Known limits:
 - A score submitted in the last instant before a reset can be committed after the season is settled and miss its reward.
 - If the server was down for more than one reset, only the latest missed season is settled automatically; settle older ones with `season_settle` and their end time.
 - A reset that happens while Nakama is starting up is missed by both the hook and the startup check; run `season_settle {}` after a restart near a reset.
+- Live ranks (`season_submit`, `season_info`) are Nakama's leaderboard positions, which break ties by who scored first. Rewards rank equal scores together, so a tied player's reward can show a better rank than the live one (for example, live rank 16, reward rank 13).
 - Notifications lost to a crash during settlement are not resent. The rewards themselves are not affected.
 - Daily state created while testing with `DEV_MODE=true` (shifted dates) stays in the database. Use a separate database for testing, or `dev_set_day_offset {"days":0,"reset_state":true}` per player.
+
+### Demo: Gold Rush Lite
+
+![Gold Rush Lite demo](docs/demo.gif)
+
+`demo/gold_rush_lite` is a small Godot 4 game that uses the addon: log in with the device, collect gold for 60 s, submit the gold, then open the season panel and claim rewards.
+
+1. Run the server with `DEV_MODE=true` for the 1-minute test season.
+2. Fetch the demo's dependencies: `tools/fetch_godot_deps.sh demo/gold_rush_lite`.
+3. Open the project in Godot 4.7, or run `godot --path demo/gold_rush_lite`.
+
+The demo's settings:
+- Server: `NAKAMA_HOST`, `NAKAMA_PORT`, `NAKAMA_SERVER_KEY` and `NAKAMA_SCHEME` env vars, or user args such as `-- --port=7450`.
+- `--profile=NAME` gives a second instance its own account.
+- `--round-seconds=N` (5–60) shortens the round.
+
+Tools:
+- `node tools/seed_players.js --url http://127.0.0.1:7350` fills the board with 30 bot players. Use it on a dev server only.
+- `tools/smoke_demo.sh` runs a headless check.
+- `node tools/record_demo.js` re-records the GIF. It refuses servers that aren't in dev mode.
+
+The demo keeps its own copy of the addon. Edit only `godot/addons/season_kit`, then run `tools/sync_addon.sh` (`--check` fails if the copies differ).
 
 ### Daily rewards
 

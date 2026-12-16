@@ -1,0 +1,86 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/season_kit/season_panel.gd" id="1_panel"]
+
+[node name="SeasonKitPanel" type="PanelContainer"]
+custom_minimum_size = Vector2(440, 560)
+script = ExtResource("1_panel")
+
+[node name="Margin" type="MarginContainer" parent="."]
+layout_mode = 2
+theme_override_constants/margin_left = 12
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_right = 12
+theme_override_constants/margin_bottom = 12
+
+[node name="Root" type="VBoxContainer" parent="Margin"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Header" type="HBoxContainer" parent="Margin/Root"]
+layout_mode = 2
+
+[node name="SeasonName" type="Label" parent="Margin/Root/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Season"
+
+[node name="CloseButton" type="Button" parent="Margin/Root/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Close"
+
+[node name="Countdown" type="Label" parent="Margin/Root"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="MyRank" type="Label" parent="Margin/Root"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="TopTitle" type="Label" parent="Margin/Root"]
+layout_mode = 2
+text = "Top players"
+
+[node name="TopScroll" type="ScrollContainer" parent="Margin/Root"]
+custom_minimum_size = Vector2(0, 160)
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="TopList" type="VBoxContainer" parent="Margin/Root/TopScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="RewardsTitle" type="Label" parent="Margin/Root"]
+layout_mode = 2
+text = "Season rewards"
+
+[node name="PendingList" type="VBoxContainer" parent="Margin/Root"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Separator" type="HSeparator" parent="Margin/Root"]
+layout_mode = 2
+
+[node name="DailyLabel" type="Label" parent="Margin/Root"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Daily reward"
+
+[node name="DailyButton" type="Button" parent="Margin/Root"]
+unique_name_in_owner = true
+layout_mode = 2
+disabled = true
+text = "Loading…"
+
+[node name="Status" type="Label" parent="Margin/Root"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 3
+
+[node name="RefreshButton" type="Button" parent="Margin/Root"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Refresh"

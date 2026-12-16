@@ -1,0 +1,22 @@
+; Gold Rush Lite: a tiny demo that feeds the season kit and shows its panel.
+; Run tools/fetch_godot_deps.sh demo/gold_rush_lite once to fetch the Nakama client.
+config_version=5
+
+[application]
+config/name="Gold Rush Lite"
+run/main_scene="res://scenes/login.tscn"
+config/features=PackedStringArray("4.7")
+
+[autoload]
+Nakama="*res://addons/com.heroiclabs.nakama/Nakama.gd"
+Game="*res://game.gd"
+Director="*res://director.gd"
+
+[display]
+window/size/viewport_width=800
+window/size/viewport_height=600
+window/size/resizable=false
+window/dpi/allow_hidpi=false
+
+[physics]
+common/physics_ticks_per_second=60

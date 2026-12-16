@@ -1,18 +1,26 @@
 #!/bin/sh
 # Fetches the Godot addons the kit's Godot project needs, at pinned commits:
-#   - Nakama Godot client v3.4.0 (Apache-2.0) -> godot/addons/com.heroiclabs.nakama
-#   - GUT v9.7.1 (MIT), tests only            -> godot/addons/gut
+#   - Nakama Godot client v3.4.0 (Apache-2.0) -> <project>/addons/com.heroiclabs.nakama
+#   - GUT v9.7.1 (MIT), tests only            -> <project>/addons/gut
+# Usage: tools/fetch_godot_deps.sh [project_dir]   (default: godot)
+#   e.g. tools/fetch_godot_deps.sh demo/gold_rush_lite
 # Both are gitignored. Re-run to restore them; existing copies are replaced.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-ADDONS="$ROOT/godot/addons"
+PROJECT=${1:-godot}
+case "$PROJECT" in /*) ;; *) PROJECT="$ROOT/$PROJECT" ;; esac
+if [ ! -f "$PROJECT/project.godot" ]; then
+  echo "error: $PROJECT is not a Godot project (no project.godot)" >&2
+  exit 1
+fi
+ADDONS="$PROJECT/addons"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 fetch() {
   repo=$1; tag=$2; sha=$3; src=$4; dest=$5
-  if ! git clone --quiet --depth 1 --branch "$tag" "$repo" "$TMP/$dest"; then
+  if ! git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$tag" "$repo" "$TMP/$dest"; then
     echo "error: could not clone $repo at $tag" >&2
     exit 1
   fi
