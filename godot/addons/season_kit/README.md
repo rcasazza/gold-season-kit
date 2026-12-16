@@ -1,0 +1,77 @@
+# Season Kit addon for Godot 4
+
+A GDScript client for the gold-season-kit Nakama module (weekly seasons, rank rewards, daily streaks), plus a drop-in season panel.
+
+Tested with **Godot 4.7.2** and the **Nakama Godot client v3.4.0**. Godot 4.8 is not yet verified.
+
+## Install
+
+1. Install the Nakama Godot client **v3.4.0 from its GitHub release** (https://github.com/heroiclabs/nakama-godot/releases/tag/v3.4.0), not the older Asset Library version. Copy `addons/com.heroiclabs.nakama` into your project and add the `Nakama` autoload as its README describes.
+2. Copy `addons/season_kit` into your project's `addons/` folder.
+3. Optional: enable "Season Kit" under Project Settings > Plugins. The classes work without it.
+
+## Use
+
+```gdscript
+var client := Nakama.create_client("defaultkey", "127.0.0.1", 7350, "http")
+var session := await client.authenticate_device_async(OS.get_unique_id())
+var kit := SeasonKitClient.new(client, session)
+
+await kit.submit_gold(12)                  # at the end of a round
+var panel: SeasonKitPanel = preload("res://addons/season_kit/season_panel.tscn").instantiate()
+add_child(panel)
+panel.setup(kit)                           # shows standings, rewards and the daily button
+kit.session_refreshed.connect(func(s): save_session(s))   # optional
+```
+
+## SeasonKitClient
+
+| Method (await it) | Server RPC | Success signal |
+| --- | --- | --- |
+| `get_season()` | `season_info` | `season_updated(data)` |
+| `submit_gold(amount)` | `season_submit` | `score_submitted(data)` |
+| `claim_reward(reward_id)` | `season_claim` | `reward_claimed(data)` |
+| `get_daily()` | `daily_status` | `daily_updated(data)` |
+| `claim_daily()` | `daily_claim` | `daily_claimed(data)` |
+
+**Return values:** every method returns a Dictionary and never throws. On failure it is `{"error": message, "code": int, "http_status": int}`, and `request_failed(message)` and `request_error(rpc_id, arg, error)` fire.
+
+| Code | Meaning |
+| --- | --- |
+| 3 | invalid input |
+| 5 | not found |
+| 6 | already claimed |
+| 8 | submitting too fast |
+| 10 | the same request is already running |
+| 13 | unexpected response |
+| 14 | can't reach the server |
+| 16 | session expired, log in again (`session_expired` also fires) |
+
+**Numbers:** JSON numbers arrive as floats, so use `int()` to read them.
+
+**Sessions:**
+- The client refreshes a session that is about to expire and fires `session_refreshed(session)` so you can save it.
+- On a 401 it refreshes once and retries.
+
+**Server time:**
+- `server_now()` is the server's clock, so countdowns stay right on devices with a wrong clock.
+- `seconds_until(unix_time)` counts down to a time using that clock.
+- `SeasonKitClient.format_countdown(seconds)` formats a countdown.
+
+**Notes:**
+- `submit_gold` is never retried automatically, because a retry could count the gold twice. If the network fails, the result has `"uncertain": true`: refresh and check the score.
+- Claims are retried. If a retried claim was already paid, it returns code 6, and the panel then refreshes quietly.
+
+## SeasonKitPanel
+
+What it does:
+- Shows the season id and a countdown to the reset.
+- Shows the top 20 (set `top_count_shown` to change it) and the player's rank.
+- Lists pending rewards with Claim buttons, and has a daily reward button.
+- Refreshes when shown, after every claim or submit, and just after the season resets.
+- Disables a Claim button while its request runs.
+- Keeps working when the server is down: errors appear in the status line, and Refresh retries.
+
+Restyling: set `theme` on the panel or a parent. It uses only built-in Controls.
+
+Freeing the panel while a request is running is safe.

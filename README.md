@@ -2,7 +2,7 @@
 
 Free, open-source seasons and daily streaks for [Nakama](https://heroiclabs.com/nakama/) and Godot 4.
 
-> Work in progress: milestone 4. Weekly season leaderboard, season-end rewards, claims and daily rewards work. The Godot addon and the demo come in later milestones.
+> Work in progress: milestone 5. The server module (weekly seasons, rewards, claims, daily streaks) and the Godot 4 addon work. The demo comes next.
 
 ## Requirements
 
@@ -72,6 +72,28 @@ Players claim one reward per UTC day with `daily_claim`. Consecutive days build 
 `DEV_MODE=true` switches the RPCs to a test season that resets every minute. It is for local testing only: Nakama keeps every period's records, and that season creates 1,440 periods a day. The test leaderboard is only created when dev mode is on, but once created it stays in the database; delete it from the Nakama console if a database that ran in dev mode goes to production.
 
 Dev mode also enables `dev_set_day_offset {"days": N}` (N from -31 to 400), which shifts the calling player's daily-reward date so streaks can be tested without waiting. Add `"reset_state": true` to clear the player's streak. Any player can call it while dev mode is on, so never run dev mode where real players can reach it.
+
+## Godot addon
+
+`godot/addons/season_kit` holds `SeasonKitClient` (await-able calls for every player RPC) and a drop-in `SeasonKitPanel` scene. See [its README](godot/addons/season_kit/README.md). Tested on Godot 4.7.2 with the Nakama Godot client v3.4.0.
+
+`godot/` is a small Godot project for developing the addon. Fetch its dependencies (the Nakama client and the GUT test framework, at pinned commits) once:
+
+```bash
+tools/fetch_godot_deps.sh
+```
+
+Run the addon's unit tests (no server needed):
+
+```bash
+GODOT=/Applications/Godot.app/Contents/MacOS/Godot tools/test_godot.sh
+```
+
+Check every client method against a running stack in dev mode. It takes 1 to 2 minutes, because it waits for a season reset:
+
+```bash
+NAKAMA_PORT=7350 /Applications/Godot.app/Contents/MacOS/Godot --headless --path godot
+```
 
 ## Tests
 

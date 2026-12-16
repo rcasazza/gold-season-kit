@@ -1,0 +1,14 @@
+; Godot project for developing and testing the season_kit addon.
+; Run tools/fetch_godot_deps.sh first to fetch the Nakama client and GUT.
+config_version=5
+
+[application]
+config/name="season_kit_dev"
+run/main_scene="res://examples/integration_check.tscn"
+config/features=PackedStringArray("4.7")
+
+[autoload]
+Nakama="*res://addons/com.heroiclabs.nakama/Nakama.gd"
+
+[editor_plugins]
+enabled=PackedStringArray("res://addons/season_kit/plugin.cfg")
