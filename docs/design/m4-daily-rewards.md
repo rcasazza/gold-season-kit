@@ -1,6 +1,6 @@
 # Milestone 4: daily login reward with a 7-day streak
 
-Status: draft for review. Acceptance test: T9 (handoff v2).
+Status: draft for review. Acceptance test: T9 (project brief).
 
 ## Behavior
 

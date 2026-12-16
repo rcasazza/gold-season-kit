@@ -1,0 +1,17 @@
+# Keep LF endings everywhere so shell scripts run in Git Bash on Windows and Godot files
+# don't show as changed.
+* text=auto eol=lf
+*.sh text eol=lf
+*.gd text eol=lf
+*.tscn text eol=lf
+*.cfg text eol=lf
+*.godot text eol=lf
+*.uid text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.ts text eol=lf
+*.md text eol=lf
+*.gif binary
+*.png binary

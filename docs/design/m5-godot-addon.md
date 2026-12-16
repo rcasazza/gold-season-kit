@@ -1,6 +1,6 @@
 # Milestone 5: Godot 4 addon (SeasonClient and season panel)
 
-Status: draft for review. Done when every method works from a scratch Godot scene against the running server (handoff v2, milestone 5).
+Status: draft for review. Done when every method works from a scratch Godot scene against the running server (project brief, milestone 5).
 
 ## Compatibility (smoke-tested before design)
 

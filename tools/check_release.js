@@ -1,0 +1,273 @@
+#!/usr/bin/env node
+// Release consistency check. Run before tagging; CI runs it on every push.
+//
+//   node tools/check_release.js [repo_root]
+//
+// Checks that versions agree, the README's pinned versions match the files that pin them,
+// relative links in Markdown files resolve, the README lists the known limits, LICENSE is
+// Apache 2.0, and the demo's copy of the addon matches godot/addons/season_kit.
+// Prints every failure and exits 1 if there are any. No dependencies.
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const ADDON = 'godot/addons/season_kit';
+const ADDON_COPY = 'demo/gold_rush_lite/addons/season_kit';
+const LIMIT_TERMS = [
+  ['season_settle', /season_settle/],
+  ['single node', /single (Nakama )?node/i],
+  ['UTC weekly reset', /UTC/],
+  ['leaderboard ids', /leaderboard ids?\b/i],
+];
+
+// Text of the `## title` section (up to the next heading of the same or higher level).
+function section(markdown, title) {
+  const lines = markdown.split('\n');
+  // Heading level of each line, or 0; lines inside fenced code blocks are never headings.
+  let inFence = false;
+  const levels = lines.map((l) => {
+    if (/^\s*```/.test(l)) { inFence = !inFence; return 0; }
+    const m = !inFence && l.match(/^(#{1,6}) /);
+    return m ? m[1].length : 0;
+  });
+  const start = lines.findIndex((l, i) => levels[i] && l.replace(/^#+ /, '').trim().toLowerCase() === title.toLowerCase());
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (levels[i] && levels[i] <= levels[start]) { end = i; break; }
+  }
+  return lines.slice(start + 1, end).join('\n');
+}
+
+function match1(text, re, what) {
+  const m = re.exec(text || '');
+  if (!m) throw new Error(`can't find ${what}`);
+  return m[1];
+}
+
+function checkVersions(files) {
+  const found = {};
+  const errors = [];
+  const read = (name, re) => {
+    try { found[name] = match1(files[name], re, `the version in ${name}`); } catch (e) { errors.push(e.message); }
+  };
+  read('server/package.json', /"version"\s*:\s*"([^"]+)"/);
+  read('server/src/version.ts', /KIT_VERSION\s*=\s*'([^']+)'/);
+  read(`${ADDON}/plugin.cfg`, /^version="([^"]+)"/m);
+  read(`${ADDON_COPY}/plugin.cfg`, /^version="([^"]+)"/m);
+  read('CHANGELOG.md', /^## \[?v?(\d+\.\d+\.\d+[^\] ]*)/m);
+  const values = new Set(Object.values(found));
+  if (values.size > 1) {
+    errors.push('versions differ: ' + Object.entries(found).map(([k, v]) => `${k}=${v}`).join(', '));
+  }
+  return errors;
+}
+
+// Each pin comes from the file that actually pins it; the README's "Pinned versions" section
+// must mention it.
+function checkPins(files) {
+  const errors = [];
+  const pins = [];
+  const want = (what, file, re) => {
+    try { pins.push([what, match1(files[file], re, `${what} in ${file}`)]); } catch (e) { errors.push(e.message); }
+  };
+  want('Nakama image', 'docker-compose.yml', /image:\s*heroiclabs\/nakama:(\S+)/);
+  want('Postgres image', 'docker-compose.yml', /image:\s*postgres:(\S+)/);
+  want('Node build image', 'docker-compose.yml', /image:\s*node:(\S+)/);
+  want('nakama-common', 'server/package.json', /nakama-common#([^"]+)"/);
+  want('Nakama Godot client', 'tools/fetch_godot_deps.sh', /nakama-godot\.git (\S+)/);
+  want('GUT', 'tools/fetch_godot_deps.sh', /Gut\.git (\S+)/);
+  const pinned = section(files['README.md'] || '', 'Pinned versions');
+  if (pinned === null) return errors.concat('README.md has no "Pinned versions" section');
+  for (const [what, value] of pins) {
+    const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!new RegExp(`(^|[^\\w.-])${escaped}($|[^\\w.-])`).test(pinned)) errors.push(`README "Pinned versions" doesn't mention ${what} ${value}`);
+  }
+  return errors;
+}
+
+// GitHub-style heading anchor.
+function slug(heading) {
+  return heading.trim().toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/ /g, '-');
+}
+
+function anchors(markdown) {
+  const set = new Set();
+  let inFence = false;
+  for (const line of markdown.split('\n')) {
+    if (/^\s*```/.test(line)) inFence = !inFence;
+    const m = !inFence && line.match(/^#{1,6} (.+)$/);
+    if (m) set.add(slug(m[1]));
+  }
+  return set;
+}
+
+// links: { file: markdown text }, exists(relativePath) -> bool
+function checkLinks(markdownFiles, exists) {
+  const errors = [];
+  for (const [file, text] of Object.entries(markdownFiles)) {
+    const body = text.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
+    const re = /!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+    let m;
+    while ((m = re.exec(body))) {
+      const target = m[1];
+      if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue; // http:, https:, mailto:
+      const [p, hash] = target.split('#');
+      if (p === '') {
+        if (hash && !anchors(text).has(hash)) errors.push(`${file}: no heading for #${hash}`);
+        continue;
+      }
+      let decoded;
+      try { decoded = decodeURI(p); } catch { errors.push(`${file}: malformed link ${target}`); continue; }
+      const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(file), decoded));
+      if (resolved.startsWith('..') || !exists(resolved)) {
+        errors.push(`${file}: broken link ${target}`);
+      } else if (hash && resolved.endsWith('.md') && markdownFiles[resolved] !== undefined && !anchors(markdownFiles[resolved]).has(hash)) {
+        errors.push(`${file}: no heading for ${target}`);
+      }
+    }
+  }
+  return errors;
+}
+
+function checkLimits(readme) {
+  const limits = section(readme || '', 'Known limits');
+  if (limits === null) return ['README.md has no "Known limits" section'];
+  return LIMIT_TERMS.filter(([, re]) => !re.test(limits)).map(([name]) => `README "Known limits" doesn't cover ${name}`);
+}
+
+function checkLicense(text) {
+  const t = text || '';
+  if (!/^\s*Apache License\s*\n\s*Version 2\.0, January 2004/.test(t) || !t.includes('END OF TERMS AND CONDITIONS')) {
+    return ['LICENSE is not the Apache License 2.0 text'];
+  }
+  return [];
+}
+
+const WIP_PHRASES = [/work in progress/i, /\bmilestone \d/i, /comes next/i, /\bTODO\b/, /not yet verified/i];
+
+// readmes: { file: text }
+function checkWip(readmes) {
+  const errors = [];
+  for (const [file, text] of Object.entries(readmes)) {
+    for (const re of WIP_PHRASES) {
+      const m = re.exec(text || '');
+      if (m) errors.push(`${file} still says "${m[0]}"`);
+    }
+  }
+  return errors;
+}
+
+// Line endings: shell scripts must stay LF or they break in Git Bash on Windows.
+// Later lines override earlier ones, as in git, so the last rule for * or *.sh decides.
+function checkAttributes(text) {
+  let eol = null;
+  for (const line of (text || '').split('\n')) {
+    const m = line.trim().match(/^(\*|\*\.sh)\s+(.*)$/);
+    const e = m && m[2].match(/\beol=(\w+)/);
+    if (e) eol = e[1];
+  }
+  return eol === 'lf' ? [] : ['.gitattributes must set eol=lf for *.sh (or *)'];
+}
+
+// On a tag build the tag must be v<version>.
+function checkTag(env, version) {
+  if (env.GITHUB_REF_TYPE !== 'tag') return [];
+  const want = `v${version}`;
+  return env.GITHUB_REF_NAME === want ? [] : [`tag ${env.GITHUB_REF_NAME} doesn't match version ${want}`];
+}
+
+// trees: { relativePath: Buffer } for the addon and its copy.
+function checkAddonCopy(source, copy) {
+  const errors = [];
+  for (const f of Object.keys(source)) {
+    if (!(f in copy)) errors.push(`${ADDON_COPY}/${f} is missing (run tools/sync_addon.sh)`);
+    else if (!source[f].equals(copy[f])) errors.push(`${ADDON_COPY}/${f} differs from ${ADDON}/${f} (run tools/sync_addon.sh)`);
+  }
+  for (const f of Object.keys(copy)) {
+    if (!(f in source)) errors.push(`${ADDON_COPY}/${f} is not in ${ADDON} (run tools/sync_addon.sh)`);
+  }
+  return errors;
+}
+
+function readTree(dir) {
+  const out = {};
+  if (!fs.existsSync(dir)) return out;
+  const walk = (d, rel) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      if (e.name === '.DS_Store') continue;
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(path.join(d, e.name), r);
+      else out[r] = fs.readFileSync(path.join(d, e.name));
+    }
+  };
+  walk(dir, '');
+  return out;
+}
+
+// Tracked files when the root is a git checkout, otherwise every file outside ignored folders.
+function listFiles(root) {
+  try {
+    return execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      .split('\n').filter(Boolean);
+  } catch {
+    const out = [];
+    const skip = new Set(['.git', 'node_modules', '.godot', 'build', 'coverage']);
+    const walk = (d, rel) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        if (skip.has(e.name)) continue;
+        const r = rel ? `${rel}/${e.name}` : e.name;
+        if (e.isDirectory()) walk(path.join(d, e.name), r);
+        else out.push(r);
+      }
+    };
+    walk(root, '');
+    return out;
+  }
+}
+
+function run(root, env = process.env) {
+  const read = (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return undefined; } };
+  const names = ['server/package.json', 'server/src/version.ts', `${ADDON}/plugin.cfg`, `${ADDON_COPY}/plugin.cfg`,
+    'CHANGELOG.md', 'docker-compose.yml', 'tools/fetch_godot_deps.sh', 'README.md', 'LICENSE', '.gitattributes', `${ADDON}/README.md`];
+  const files = Object.fromEntries(names.map((n) => [n, read(n)]));
+  const all = listFiles(root);
+  // Fetched third-party addons are not ours to check.
+  const md = all.filter((f) => f.endsWith('.md') && !/addons\/(gut|com\.heroiclabs\.nakama)\//.test(f));
+  const markdown = Object.fromEntries(md.map((f) => [f, read(f) || '']));
+  // A link must point at a file that will be in the repository (or a folder holding one),
+  // not one that only exists locally (ignored builds, fetched addons, .env).
+  const known = new Set(all);
+  for (const f of all) {
+    for (let d = path.posix.dirname(f); d !== '.'; d = path.posix.dirname(d)) known.add(d);
+  }
+  const exists = (p) => known.has(p.replace(/\/$/, ''));
+  return [
+    ['versions', checkVersions(files)],
+    ['pins', checkPins(files)],
+    ['links', checkLinks(markdown, exists)],
+    ['limits', checkLimits(files['README.md'])],
+    ['license', checkLicense(files['LICENSE'])],
+    ['wip', checkWip({ 'README.md': files['README.md'], [`${ADDON}/README.md`]: files[`${ADDON}/README.md`] })],
+    ['line endings', checkAttributes(files['.gitattributes'])],
+    ['tag', checkTag(env, ((files['server/package.json'] || '').match(/"version"\s*:\s*"([^"]+)"/) || [])[1])],
+    ['addon copy', checkAddonCopy(readTree(path.join(root, ADDON)), readTree(path.join(root, ADDON_COPY)))],
+  ];
+}
+
+function main(argv = process.argv.slice(2), log = console.log) {
+  const root = path.resolve(argv[0] || path.join(__dirname, '..'));
+  let failed = 0;
+  for (const [name, errors] of run(root)) {
+    if (errors.length === 0) log(`ok   ${name}`);
+    for (const e of errors) { log(`FAIL ${name}: ${e}`); failed++; }
+  }
+  log(failed ? `${failed} problem(s)` : 'release check passed');
+  return failed ? 1 : 0;
+}
+
+if (require.main === module) process.exitCode = main();
+
+module.exports = { section, slug, anchors, checkVersions, checkPins, checkLinks, checkLimits, checkLicense, checkWip, checkAttributes, checkTag, checkAddonCopy, readTree, listFiles, run, main };

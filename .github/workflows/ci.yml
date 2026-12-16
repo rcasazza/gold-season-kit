@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit tests (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 26]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Server tests
+        working-directory: server
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run type-check
+      - name: Tool tests
+        run: node --test tools/test/*.test.js
+      - name: Release check
+        run: node tools/check_release.js
+
+  e2e:
+    name: End-to-end tests (dev mode)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Start the stack
+        run: |
+          cp .env.example .env
+          sed -i 's/^DEV_MODE=.*/DEV_MODE=true/' .env
+          docker compose up -d --wait
+      - name: e2e (T1 to T10)
+        env:
+          E2E_DOCKER: '1'
+        run: node --test tools/e2e.js
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color build nakama
+      - name: Stop
+        if: always()
+        run: docker compose down -v

@@ -72,7 +72,7 @@ Output:
 }
 ```
 
-Deviation from the handoff: no "records around me" list. The panel shows the top 20 plus the caller's own rank, which covers the MVP; a haystack call can be added later.
+Deviation from the project brief: no "records around me" list. The panel shows the top 20 plus the caller's own rank, which covers the MVP; a haystack call can be added later.
 
 ## Shared helpers added
 

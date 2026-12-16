@@ -22,7 +22,7 @@ services:
   # the host's node_modules and build folder are never touched (no root-owned files on Linux,
   # no platform-specific binaries mixed into the host install).
   build:
-    image: node:26-alpine
+    image: node:26.15.0-alpine
     working_dir: /work
     volumes:
       - ./server:/src:ro
@@ -79,6 +79,7 @@ services:
       - "127.0.0.1:${NAKAMA_CONSOLE_PORT:-7351}:7351"
     healthcheck:
       test: ["CMD", "/nakama/nakama", "healthcheck"]
+      start_period: 60s
       interval: 5s
       timeout: 5s
       retries: 12

@@ -1,0 +1,28 @@
+# Changelog
+
+## 0.1.0 - 2026-12-16
+
+First release.
+
+**Server module (Nakama 3.43.0, TypeScript runtime)**
+- Weekly seasons on an authoritative leaderboard, reset at 00:00 UTC every Monday.
+- `season_submit` accepts 1–50 gold per call, at most once per second per player.
+- Rank rewards paid exactly once. Each season is settled by the reset hook, by a check at startup for a season missed while the server was down, or by the server-only `season_settle` RPC.
+- Claims update the wallet in one transaction.
+- Daily login rewards with a 7-day streak and no double claims.
+- Dev mode adds a 1-minute test season and a day-offset RPC for testing.
+
+**Godot 4 addon**
+- `SeasonKitClient`: await-able calls with error codes that never throw, session refresh, and server-clock countdowns.
+- `SeasonKitPanel`: a drop-in scene that shows standings, rewards and the daily reward button.
+- Download `season_kit-v0.1.0.zip` from the release; it doesn't include the Nakama Godot client.
+
+**Demo**
+- Gold Rush Lite, a 60-second single-player round that feeds the season, plus a seed script and the recording tools.
+
+**Tested with**
+- Nakama 3.43.0 and Postgres 16.8.
+- Godot 4.7.2 and 4.8 with the Nakama Godot client v3.4.0.
+- macOS. Linux runs the server tests in CI. Windows is untested.
+
+See [Known limits](README.md#known-limits).

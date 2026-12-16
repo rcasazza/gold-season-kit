@@ -1,13 +1,13 @@
 # Season Kit addon for Godot 4
 
-A GDScript client for the gold-season-kit Nakama module (weekly seasons, rank rewards, daily streaks), plus a drop-in season panel.
+A GDScript client for the [gold-season-kit](https://github.com/rcasazza/gold-season-kit) Nakama module (weekly seasons, rank rewards, daily streaks), plus a drop-in season panel. The server module must be running on your Nakama server.
 
-Tested with **Godot 4.7.2** and the **Nakama Godot client v3.4.0**. Godot 4.8 is not yet verified.
+Tested with **Godot 4.7.2 and 4.8** and the **Nakama Godot client v3.4.0**. GDScript only.
 
 ## Install
 
 1. Install the Nakama Godot client **v3.4.0 from its GitHub release** (https://github.com/heroiclabs/nakama-godot/releases/tag/v3.4.0), not the older Asset Library version. Copy `addons/com.heroiclabs.nakama` into your project and add the `Nakama` autoload as its README describes.
-2. Copy `addons/season_kit` into your project's `addons/` folder.
+2. Download `season_kit-v<version>.zip` from the [releases page](https://github.com/rcasazza/gold-season-kit/releases) and unzip it into your project folder, so the addon lands in `addons/season_kit`. You can also copy that folder from the repository.
 3. Optional: enable "Season Kit" under Project Settings > Plugins. The classes work without it.
 
 ## Use
@@ -75,3 +75,7 @@ What it does:
 Restyling: set `theme` on the panel or a parent. It uses only built-in Controls.
 
 Freeing the panel while a request is running is safe.
+
+## License
+
+Apache License 2.0, like the rest of [gold-season-kit](https://github.com/rcasazza/gold-season-kit). Nakama is a trademark of Heroic Labs; this addon is not affiliated with Heroic Labs.

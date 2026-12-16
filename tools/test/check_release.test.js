@@ -1,0 +1,314 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const c = require('../check_release.js');
+
+const REPO = path.join(__dirname, '..', '..');
+const SCRIPT = path.join(__dirname, '..', 'check_release.js');
+const LICENSE = fs.readFileSync(path.join(REPO, 'LICENSE'), 'utf8');
+
+const README = `# kit
+
+See [the addon](godot/addons/season_kit/README.md) and [limits](#known-limits).
+
+![demo](docs/demo.gif)
+
+## Known limits
+
+- Missed resets: run \`season_settle\`.
+- The kit targets a single Nakama node.
+- The weekly season resets at 00:00 UTC on Monday.
+- Leaderboard ids can't be changed.
+
+## Pinned versions
+
+| Nakama | 3.43.0 |
+| Postgres | 16.8-alpine |
+| Node | 26-alpine |
+| nakama-common | v1.50.0 |
+| Nakama Godot client | v3.4.0 |
+| GUT | v9.7.1 |
+`;
+
+const ADDON_README = '# addon\n\n[repo](https://github.com/rcasazza/gold-season-kit)\n';
+
+function goodFiles() {
+  return {
+    'server/package.json': '{ "version": "0.1.0", "dependencies": { "nakama-runtime": "github:heroiclabs/nakama-common#v1.50.0" } }',
+    'server/src/version.ts': "export const KIT_VERSION = '0.1.0';",
+    'godot/addons/season_kit/plugin.cfg': '[plugin]\nversion="0.1.0"\n',
+    'demo/gold_rush_lite/addons/season_kit/plugin.cfg': '[plugin]\nversion="0.1.0"\n',
+    'CHANGELOG.md': '# Changelog\n\n## 0.1.0 - 2026-12-16\n\n- First release.\n\n## 0.0.1\n',
+    'docker-compose.yml': 'services:\n  db:\n    image: postgres:16.8-alpine\n  build:\n    image: node:26-alpine\n  nakama:\n    image: heroiclabs/nakama:3.43.0\n',
+    'tools/fetch_godot_deps.sh': 'fetch https://github.com/heroiclabs/nakama-godot.git v3.4.0 abc\nfetch https://github.com/bitwes/Gut.git v9.7.1 def\n',
+    'README.md': README,
+    'LICENSE': LICENSE,
+    '.gitattributes': '* text=auto eol=lf\n',
+  };
+}
+
+function fakeRepo(overrides = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'check-release-'));
+  const files = { ...goodFiles(), 'docs/demo.gif': 'GIF', 'godot/addons/season_kit/README.md': ADDON_README, 'demo/gold_rush_lite/addons/season_kit/README.md': ADDON_README, ...overrides };
+  for (const [f, text] of Object.entries(files)) {
+    if (text === null) continue;
+    fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+    fs.writeFileSync(path.join(root, f), text);
+  }
+  return root;
+}
+
+const errorsOf = (root) => c.run(root, {}).flatMap(([, e]) => e);
+
+// --- whole runs ---
+
+test('a consistent repo passes every check', () => {
+  assert.deepEqual(errorsOf(fakeRepo()), []);
+});
+
+test('the real repository passes', () => {
+  const lines = [];
+  assert.equal(c.main([REPO], (l) => lines.push(l)), 0, lines.join('\n'));
+  assert.match(lines.at(-1), /release check passed/);
+});
+
+test('CLI exits 0 on a good repo and 1 with every problem listed on a bad one', () => {
+  const good = spawnSync(process.execPath, [SCRIPT, fakeRepo()], { encoding: 'utf8' });
+  assert.equal(good.status, 0, good.stdout);
+  const bad = spawnSync(process.execPath, [SCRIPT, fakeRepo({ LICENSE: 'MIT License', 'README.md': 'Work in progress', '.gitattributes': null })], { encoding: 'utf8' });
+  assert.equal(bad.status, 1);
+  assert.match(bad.stdout, /FAIL license/);
+  assert.match(bad.stdout, /FAIL wip/);
+  assert.match(bad.stdout, /FAIL limits/);
+  assert.match(bad.stdout, /FAIL line endings/);
+  assert.match(bad.stdout, /\d+ problem\(s\)/);
+});
+
+test('works on a folder that is not a git checkout and skips ignored folders', () => {
+  const root = fakeRepo({ 'node_modules/x/README.md': '[broken](nowhere.md)', '.godot/a.md': '[x](y.md)' });
+  assert.ok(!fs.existsSync(path.join(root, '.git')));
+  assert.deepEqual(errorsOf(root), []);
+  assert.ok(!c.listFiles(root).some((f) => f.startsWith('node_modules/')));
+});
+
+test('ignores Markdown inside the fetched third-party addons', () => {
+  const root = fakeRepo({ 'demo/gold_rush_lite/addons/gut/README.md': '[x](missing.md)', 'godot/addons/com.heroiclabs.nakama/README.md': '[x](missing.md)' });
+  assert.deepEqual(errorsOf(root), []);
+});
+
+// --- versions ---
+
+for (const file of ['server/package.json', 'server/src/version.ts', 'godot/addons/season_kit/plugin.cfg', 'demo/gold_rush_lite/addons/season_kit/plugin.cfg', 'CHANGELOG.md']) {
+  test(`versions: a different version in ${file} fails`, () => {
+    const files = goodFiles();
+    files[file] = files[file].replace('0.1.0', '0.2.0');
+    const errors = c.checkVersions(files);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], new RegExp(`versions differ.*${file.replace(/[.]/g, '\\.')}=0\\.2\\.0`));
+  });
+}
+
+test('versions: a missing file or unreadable version is reported, not thrown', () => {
+  const files = goodFiles();
+  delete files['CHANGELOG.md'];
+  files['server/src/version.ts'] = 'nothing here';
+  const errors = c.checkVersions(files);
+  assert.ok(errors.some((e) => /CHANGELOG\.md/.test(e)));
+  assert.ok(errors.some((e) => /version\.ts/.test(e)));
+});
+
+test('versions: the newest CHANGELOG entry counts, also written as [v0.1.0]', () => {
+  const files = goodFiles();
+  files['CHANGELOG.md'] = '## [v0.1.0] - 2026-12-16\n\n## [0.0.9]\n';
+  assert.deepEqual(c.checkVersions(files), []);
+});
+
+// --- pins ---
+
+const pinCases = [
+  ['Nakama image', 'docker-compose.yml', 'nakama:3.43.0', 'nakama:3.44.0'],
+  ['Postgres image', 'docker-compose.yml', 'postgres:16.8-alpine', 'postgres:17.0-alpine'],
+  ['Node build image', 'docker-compose.yml', 'node:26-alpine', 'node:24-alpine'],
+  ['nakama-common', 'server/package.json', '#v1.50.0', '#v1.51.0'],
+  ['Nakama Godot client', 'tools/fetch_godot_deps.sh', '.git v3.4.0', '.git v3.5.0'],
+  ['GUT', 'tools/fetch_godot_deps.sh', '.git v9.7.1', '.git v9.8.0'],
+];
+for (const [what, file, from, to] of pinCases) {
+  test(`pins: README not matching the ${what} pin fails`, () => {
+    const files = goodFiles();
+    files[file] = files[file].replace(from, to);
+    const errors = c.checkPins(files);
+    assert.equal(errors.length, 1, errors.join('\n'));
+    assert.match(errors[0], new RegExp(what));
+  });
+}
+
+test('pins: a pin missing from its source file is reported', () => {
+  const files = goodFiles();
+  files['docker-compose.yml'] = 'services: {}';
+  assert.equal(c.checkPins(files).length, 3);
+});
+
+test('pins: no "Pinned versions" section fails', () => {
+  const files = goodFiles();
+  files['README.md'] = README.replace('## Pinned versions', '## Versions');
+  assert.deepEqual(c.checkPins(files), ['README.md has no "Pinned versions" section']);
+});
+
+test('pins: a longer version that only contains the pin does not count', () => {
+  const files = goodFiles();
+  files['README.md'] = README.replace('| Nakama | 3.43.0 |', '| Nakama | 3.43.01 |');
+  assert.match(c.checkPins(files).join(), /Nakama image 3\.43\.0/);
+  files['README.md'] = README.replace('| Nakama | 3.43.0 |', '| Nakama | `heroiclabs/nakama:3.43.0` |');
+  assert.deepEqual(c.checkPins(files), [], 'backticks and an image prefix are fine');
+});
+
+test('pins: a version mentioned elsewhere in the README does not count', () => {
+  const files = goodFiles();
+  files['README.md'] = README.replace('| GUT | v9.7.1 |', '') + '\n## Tests\n\nGUT v9.7.1\n';
+  assert.match(c.checkPins(files).join(), /GUT v9\.7\.1/);
+});
+
+// --- links ---
+
+const exists = (set) => (p) => set.includes(p);
+
+test('links: relative file links, images and same-file anchors that resolve pass', () => {
+  const md = { 'README.md': '# Top\n\n## Known limits\n\n[a](docs/a.md) ![g](docs/demo.gif) [b](#known-limits) [c](docs/a.md#part-two)', 'docs/a.md': '# A\n\n## Part two\n\n[up](../README.md#top)' };
+  assert.deepEqual(c.checkLinks(md, exists(['docs/a.md', 'docs/demo.gif', 'README.md'])), []);
+});
+
+test('links: a missing file, a missing anchor and a link outside the repo fail', () => {
+  const md = { 'README.md': '# Top\n\n[a](docs/missing.md) [b](#nope) [c](../outside.md)', 'docs/a.md': '# A\n\n[x](../README.md#absent)' };
+  const errors = c.checkLinks(md, exists(['README.md', 'docs/a.md']));
+  assert.equal(errors.length, 4, errors.join('\n'));
+  assert.ok(errors.some((e) => /missing\.md/.test(e)));
+  assert.ok(errors.some((e) => /#nope/.test(e)));
+  assert.ok(errors.some((e) => /outside\.md/.test(e)));
+  assert.ok(errors.some((e) => /docs\/a\.md: no heading for \.\.\/README\.md#absent/.test(e)));
+});
+
+test('links: http, https and mailto links, code spans and code blocks are ignored', () => {
+  const md = { 'README.md': '[x](https://example.com/a) [m](mailto:a@b.c) `[y](nope.md)`\n\n```\n[z](nope.md)\n```\n' };
+  assert.deepEqual(c.checkLinks(md, exists([])), []);
+});
+
+test('links: anchors follow GitHub rules (case, punctuation, code)', () => {
+  assert.equal(c.slug('Quick start (about 15 minutes)'), 'quick-start-about-15-minutes');
+  assert.equal(c.slug('Demo: Gold Rush Lite'), 'demo-gold-rush-lite');
+  assert.equal(c.slug('`SeasonKitClient`'), 'seasonkitclient');
+  assert.equal(c.slug('`season_settle` and *emphasis*'), 'season_settle-and-emphasis');
+  assert.ok(!c.anchors('```\n# not a heading\n```\n').has('not-a-heading'));
+});
+
+test('links: a malformed percent-encoding is reported, not thrown', () => {
+  assert.deepEqual(c.checkLinks({ 'README.md': '[a](docs/%E0%A4%A.md)' }, exists([])), ['README.md: malformed link docs/%E0%A4%A.md']);
+});
+
+test('links: a link with a title and an encoded space resolves', () => {
+  const md = { 'README.md': '[a](docs/my%20file.md "title")' };
+  assert.deepEqual(c.checkLinks(md, exists(['docs/my file.md'])), []);
+});
+
+// --- limits, license, wip ---
+
+for (const [term, cut] of [['season_settle', '`season_settle`'], ['single node', 'single Nakama node'], ['UTC weekly reset', 'UTC'], ['leaderboard ids', 'Leaderboard ids']]) {
+  test(`limits: missing ${term} fails`, () => {
+    assert.deepEqual(c.checkLimits(README.replace(cut, 'something')), [`README "Known limits" doesn't cover ${term}`]);
+  });
+}
+
+test('limits: terms outside the Known limits section do not count', () => {
+  const readme = '# kit\n\nseason_settle single node UTC leaderboard ids\n\n## Known limits\n\nNone.\n';
+  assert.equal(c.checkLimits(readme).length, 4);
+  assert.deepEqual(c.checkLimits('# kit'), ['README.md has no "Known limits" section']);
+  assert.equal(c.checkLimits(undefined).length, 1);
+});
+
+test('limits: a # line inside a code block is not a heading', () => {
+  const readme = '## Known limits\n\n```bash\n# comment\n```\n\nseason_settle, single node, UTC, leaderboard id\n\n## Next\n';
+  assert.deepEqual(c.checkLimits(readme), []);
+  assert.equal(c.section('```\n## Known limits\n```\n', 'Known limits'), null);
+});
+
+test('limits: the section ends at the next heading of the same level, not at a subheading', () => {
+  const readme = '## Known limits\n\n### Seasons\n\nseason_settle, single node, UTC, leaderboard id\n\n## Next\n';
+  assert.deepEqual(c.checkLimits(readme), []);
+  assert.equal(c.section('## A\n\nx\n\n## B\n\ny', 'A').trim(), 'x');
+});
+
+test('license: Apache 2.0 passes; MIT, a truncated copy and a missing file fail', () => {
+  assert.deepEqual(c.checkLicense(LICENSE), []);
+  assert.equal(c.checkLicense('MIT License\n').length, 1);
+  assert.equal(c.checkLicense(LICENSE.slice(0, 2000)).length, 1);
+  assert.equal(c.checkLicense(undefined).length, 1);
+});
+
+test('wip: unfinished wording in either README fails; clean READMEs pass', () => {
+  assert.deepEqual(c.checkWip({ 'README.md': README, 'a/README.md': '# addon' }), []);
+  for (const phrase of ['> Work in progress', 'Done in milestone 5.', 'The demo comes next.', 'TODO: docs', 'Godot 4.8 is not yet verified.']) {
+    const errors = c.checkWip({ 'README.md': README, 'a/README.md': phrase });
+    assert.equal(errors.length, 1, phrase);
+    assert.match(errors[0], /^a\/README\.md still says/);
+  }
+  assert.deepEqual(c.checkWip({ 'README.md': undefined }), []);
+  assert.deepEqual(c.checkWip({ 'README.md': 'a todo list' }), [], 'only upper-case TODO counts');
+});
+
+test('line endings: eol=lf for *.sh or * passes; missing or other patterns fail', () => {
+  assert.deepEqual(c.checkAttributes('* text=auto eol=lf\n'), []);
+  assert.deepEqual(c.checkAttributes('*.gd text eol=lf\n*.sh text eol=lf\n'), []);
+  assert.equal(c.checkAttributes('*.gd text eol=lf\n').length, 1);
+  assert.equal(c.checkAttributes('*.sh text eol=crlf\n').length, 1);
+  assert.equal(c.checkAttributes(undefined).length, 1);
+  assert.equal(c.checkAttributes('* text=auto eol=lf\n*.sh text eol=crlf\n').length, 1, 'a later *.sh rule overrides *');
+  assert.deepEqual(c.checkAttributes('*.sh eol=crlf\n*.sh eol=lf\n'), []);
+});
+
+test('tag: checked only on tag builds, and must be v<version>', () => {
+  assert.deepEqual(c.checkTag({}, '0.1.0'), []);
+  assert.deepEqual(c.checkTag({ GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'main' }, '0.1.0'), []);
+  assert.deepEqual(c.checkTag({ GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v0.1.0' }, '0.1.0'), []);
+  assert.deepEqual(c.checkTag({ GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v0.2.0' }, '0.1.0'), ["tag v0.2.0 doesn't match version v0.1.0"]);
+  assert.equal(c.checkTag({ GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: '0.1.0' }, '0.1.0').length, 1);
+});
+
+test('a full run on a tag build with the wrong tag fails', () => {
+  const errors = c.run(fakeRepo(), { GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v9.9.9' }).flatMap(([, e]) => e);
+  assert.deepEqual(errors, ["tag v9.9.9 doesn't match version v0.1.0"]);
+});
+
+// --- addon copy ---
+
+test('addon copy: identical trees pass; a changed, missing or extra file fails', () => {
+  const b = (s) => Buffer.from(s);
+  const src = { 'a.gd': b('x'), 'a.gd.uid': b('uid://1'), 'sub/c.tscn': b('c') };
+  assert.deepEqual(c.checkAddonCopy(src, { ...src }), []);
+  const errors = c.checkAddonCopy(src, { 'a.gd': b('y'), 'sub/c.tscn': b('c'), 'extra.gd': b('e') });
+  assert.equal(errors.length, 3);
+  assert.ok(errors.some((e) => /a\.gd differs/.test(e)));
+  assert.ok(errors.some((e) => /a\.gd\.uid is missing/.test(e)));
+  assert.ok(errors.some((e) => /extra\.gd is not in/.test(e)));
+});
+
+test('addon copy: .DS_Store files are ignored on both sides', () => {
+  const root = fakeRepo({ 'demo/gold_rush_lite/addons/season_kit/.DS_Store': 'x', 'godot/addons/season_kit/sub/.DS_Store': 'y' });
+  assert.deepEqual(errorsOf(root), []);
+});
+
+test('links: a link to a file that exists only locally (ignored) fails in a git checkout', () => {
+  const root = fakeRepo({ '.gitignore': 'dist/\n', 'dist/kit.zip': 'zip', 'README.md': README + '\n[zip](dist/kit.zip) [tools](godot/addons/)\n' });
+  spawnSync('git', ['init', '-q'], { cwd: root });
+  const errors = errorsOf(root);
+  assert.deepEqual(errors, ['README.md: broken link dist/kit.zip']);
+});
+
+test('addon copy: a missing copy folder is reported in a full run', () => {
+  const root = fakeRepo({ 'godot/addons/season_kit/season_client.gd': 'extends RefCounted' });
+  const errors = errorsOf(root);
+  assert.ok(errors.some((e) => /season_client\.gd is missing/.test(e)), errors.join('\n'));
+  assert.deepEqual(c.readTree(path.join(root, 'nope')), {});
+});
