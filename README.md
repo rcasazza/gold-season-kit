@@ -2,7 +2,7 @@
 
 Free, open-source seasons and daily streaks for [Nakama](https://heroiclabs.com/nakama/) and Godot 4.
 
-> Work in progress: milestone 3. Weekly season leaderboard, season-end rewards and claims work. Daily rewards, the Godot addon and the demo come in later milestones.
+> Work in progress: milestone 4. Weekly season leaderboard, season-end rewards, claims and daily rewards work. The Godot addon and the demo come in later milestones.
 
 ## Requirements
 
@@ -58,8 +58,20 @@ Known limits:
 - If the server was down for more than one reset, only the latest missed season is settled automatically; settle older ones with `season_settle` and their end time.
 - A reset that happens while Nakama is starting up is missed by both the hook and the startup check; run `season_settle {}` after a restart near a reset.
 - Notifications lost to a crash during settlement are not resent. The rewards themselves are not affected.
+- Daily state created while testing with `DEV_MODE=true` (shifted dates) stays in the database. Use a separate database for testing, or `dev_set_day_offset {"days":0,"reset_state":true}` per player.
+
+### Daily rewards
+
+Players claim one reward per UTC day with `daily_claim`. Consecutive days build a streak: days 1 to 7 pay 10, 15, 20, 25, 30, 40 and 100 gold, then day 8 starts again at day 1. Missing a UTC day resets the streak to day 1. Change the amounts and the currency in the `daily` section of `server/config/seasons.json`; the number of amounts is the streak length.
+
+- `daily_status` returns `can_claim`, `claimed_today`, `streak`, `next_reward`, `next_claim_at`, `streak_expires_at` and the full `rewards` list, for a "claim within 5h to keep your streak" style UI.
+- A claim writes the player's streak state (version-checked) and pays the wallet in one database transaction, so parallel claims pay once.
+- If the server clock moves back, a player who already claimed "later" can't claim again until the day after that claim.
+- The day boundary is UTC midnight for everyone.
 
 `DEV_MODE=true` switches the RPCs to a test season that resets every minute. It is for local testing only: Nakama keeps every period's records, and that season creates 1,440 periods a day. The test leaderboard is only created when dev mode is on, but once created it stays in the database; delete it from the Nakama console if a database that ran in dev mode goes to production.
+
+Dev mode also enables `dev_set_day_offset {"days": N}` (N from -31 to 400), which shifts the calling player's daily-reward date so streaks can be tested without waiting. Add `"reset_state": true` to clear the player's streak. Any player can call it while dev mode is on, so never run dev mode where real players can reach it.
 
 ## Tests
 

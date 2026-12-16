@@ -35,5 +35,17 @@
     ],
     "participation_gold": 25,
     "notification_code": 100
+  },
+  "daily": {
+    "currency": "gold",
+    "rewards": [
+      10,
+      15,
+      20,
+      25,
+      30,
+      40,
+      100
+    ]
   }
 }

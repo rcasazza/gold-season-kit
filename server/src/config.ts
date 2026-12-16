@@ -20,6 +20,8 @@ export interface KitConfig {
     participation_gold: number;
     notification_code: number;
   };
+  // Separate from rewards.currency on purpose, so daily rewards can pay another currency.
+  daily: { currency: string; rewards: number[] };
 }
 
 export interface RewardTier {
@@ -37,6 +39,7 @@ const CRON_PATTERN = /^\S+( \S+){4}$/;
 const CURRENCY_PATTERN = /^[a-z0-9_]{1,32}$/;
 const MAX_GOLD_LIMIT = 1000000;
 const MAX_TIERS = 20;
+const MAX_DAILY_DAYS = 30;
 
 function fail(message: string): never {
   throw new Error('invalid config/seasons.json: ' + message);
@@ -74,12 +77,30 @@ function requireInt(obj: { [key: string]: unknown }, path: string, key: string, 
   return value as number;
 }
 
-function requireCurrency(rewards: { [key: string]: unknown }): string {
-  const value = rewards.currency;
+function requireCurrency(obj: { [key: string]: unknown }, path: string): string {
+  const value = obj.currency;
   if (typeof value !== 'string' || !CURRENCY_PATTERN.test(value)) {
-    fail('rewards.currency must match ' + CURRENCY_PATTERN.source);
+    fail(path + '.currency must match ' + CURRENCY_PATTERN.source);
   }
   return value as string;
+}
+
+// Daily rewards: 1 to 30 days, each an integer gold amount. The streak length is the count.
+function requireDailyRewards(daily: { [key: string]: unknown }): number[] {
+  const raw = daily.rewards;
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > MAX_DAILY_DAYS) {
+    fail('daily.rewards must be a list of 1 to ' + MAX_DAILY_DAYS + ' amounts');
+  }
+  const list = raw as unknown[];
+  const out: number[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const value = list[i];
+    if (typeof value !== 'number' || value % 1 !== 0 || value < 1 || value > MAX_GOLD_LIMIT) {
+      fail('daily.rewards[' + i + '] must be an integer from 1 to ' + MAX_GOLD_LIMIT);
+    }
+    out.push(value as number);
+  }
+  return out;
 }
 
 // Tiers: 1 to 20, max_rank strictly increasing from 1, gold never increasing down the list.
@@ -123,6 +144,7 @@ export function validateConfig(raw: unknown): KitConfig {
   const submit = section(raw, 'submit');
   const info = section(raw, 'info');
   const rewards = section(raw, 'rewards');
+  const daily = section(raw, 'daily');
 
   const config: KitConfig = {
     season: {
@@ -138,11 +160,12 @@ export function validateConfig(raw: unknown): KitConfig {
     },
     info: { top_count: requireInt(info, 'info', 'top_count', 1, 100) },
     rewards: {
-      currency: requireCurrency(rewards),
+      currency: requireCurrency(rewards, 'rewards'),
       tiers: requireTiers(rewards),
       participation_gold: requireInt(rewards, 'rewards', 'participation_gold', 0, MAX_GOLD_LIMIT),
       notification_code: requireInt(rewards, 'rewards', 'notification_code', 1, 10000),
     },
+    daily: { currency: requireCurrency(daily, 'daily'), rewards: requireDailyRewards(daily) },
   };
   if (config.season.leaderboard_id === config.season.test_leaderboard_id) {
     fail('season.leaderboard_id and season.test_leaderboard_id must differ');

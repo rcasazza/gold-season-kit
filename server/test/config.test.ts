@@ -20,6 +20,7 @@ describe('validateConfig', () => {
         participation_gold: 25,
         notification_code: 100,
       },
+      daily: { currency: 'gold', rewards: [10, 15, 20, 25, 30, 40, 100] },
     });
   });
 
@@ -40,6 +41,9 @@ describe('validateConfig', () => {
     ['equal gold in tiers', (c: any) => { c.rewards.tiers[1].gold = 500; }],
     ['participation 0', (c: any) => { c.rewards.participation_gold = 0; }],
     ['notification code 1 and 10000', (c: any) => { c.rewards.notification_code = 10000; }],
+    ['one daily reward', (c: any) => { c.daily.rewards = [5]; }],
+    ['30 daily rewards', (c: any) => { c.daily.rewards = Array(30).fill(1); }],
+    ['daily in another currency', (c: any) => { c.daily.currency = 'gems'; }],
     ['32-char currency', (c: any) => { c.rewards.currency = 'c'.repeat(32); }],
   ])('accepts boundary: %s', (_l, fn) => {
     expect(() => validateConfig(mutate(fn))).not.toThrow();
@@ -69,6 +73,15 @@ describe('validateConfig', () => {
     ['interval too big', (c: any) => { c.submit.min_interval_ms = 60001; }, /min_interval_ms/],
     ['top_count 0', (c: any) => { c.info.top_count = 0; }, /info.top_count/],
     ['top_count 101', (c: any) => { c.info.top_count = 101; }, /info.top_count/],
+    ['missing daily', (c: any) => { delete c.daily; }, /daily must be an object/],
+    ['daily currency invalid', (c: any) => { c.daily.currency = 'Gold!'; }, /daily.currency must match/],
+    ['daily rewards not a list', (c: any) => { c.daily.rewards = 10; }, /daily.rewards must be a list of 1 to 30/],
+    ['no daily rewards', (c: any) => { c.daily.rewards = []; }, /daily.rewards must be a list/],
+    ['31 daily rewards', (c: any) => { c.daily.rewards = Array(31).fill(1); }, /daily.rewards must be a list/],
+    ['daily reward 0', (c: any) => { c.daily.rewards[2] = 0; }, /daily.rewards\[2\] must be an integer from 1 to 1000000/],
+    ['daily reward fraction', (c: any) => { c.daily.rewards[0] = 1.5; }, /daily.rewards\[0\]/],
+    ['daily reward string', (c: any) => { c.daily.rewards[0] = '10'; }, /daily.rewards\[0\]/],
+    ['daily reward too big', (c: any) => { c.daily.rewards[6] = 1000001; }, /daily.rewards\[6\]/],
     ['missing rewards', (c: any) => { delete c.rewards; }, /rewards must be an object/],
     ['currency uppercase', (c: any) => { c.rewards.currency = 'Gold'; }, /rewards.currency must match/],
     ['currency too long', (c: any) => { c.rewards.currency = 'c'.repeat(33); }, /rewards.currency/],

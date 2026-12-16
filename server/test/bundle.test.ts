@@ -49,13 +49,13 @@ describe('built bundle', () => {
   });
 
   it('registers exactly the expected RPCs', () => {
-    expect(init().rpcs.map((r) => r.id)).toEqual(['hello', 'season_info', 'season_submit', 'season_claim', 'season_settle']);
+    expect(init().rpcs.map((r) => r.id)).toEqual(['hello', 'season_info', 'season_submit', 'season_claim', 'season_settle', 'daily_status', 'daily_claim', 'dev_set_day_offset']);
   });
 
   it('registers top-level functions (Nakama looks handlers up by global name)', () => {
     const { sandbox, rpcs } = init();
     const s = sandbox as Record<string, unknown>;
-    expect(rpcs.map((r) => r.fn)).toEqual([s.helloRpc, s.seasonInfoRpc, s.seasonSubmitRpc, s.seasonClaimRpc, s.seasonSettleRpc]);
+    expect(rpcs.map((r) => r.fn)).toEqual([s.helloRpc, s.seasonInfoRpc, s.seasonSubmitRpc, s.seasonClaimRpc, s.seasonSettleRpc, s.dailyStatusRpc, s.dailyClaimRpc, s.devSetDayOffsetRpc]);
   });
 
   it('registers the reset hook as a top-level function', () => {
@@ -72,7 +72,9 @@ describe('built bundle', () => {
   });
 
   it('logs dev mode on when DEV_MODE=true', () => {
-    expect(init({ DEV_MODE: 'true' }).logger.lines.pop()).toBe('gold-season-kit 0.1.0 loaded (dev mode: on)');
+    const lines = init({ DEV_MODE: 'true' }).logger.lines;
+    expect(lines.pop()).toBe('gold-season-kit 0.1.0 loaded (dev mode: on)');
+    expect(lines.pop()).toMatch(/^DEV_MODE is on: .*players can shift their own daily-reward date/);
   });
 
   it('the bundled hello RPC answers', () => {
@@ -135,6 +137,6 @@ describe('built bundle', () => {
     fake.storageRead = () => { throw new Error('db down'); };
     const { logger, rpcs } = init({}, fake);
     expect(logger.lines).toContain('startup season check gold_season_v1 failed: db down (run season_settle to retry)');
-    expect(rpcs).toHaveLength(5);
+    expect(rpcs).toHaveLength(8);
   });
 });

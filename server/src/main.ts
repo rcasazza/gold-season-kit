@@ -1,4 +1,5 @@
 import { getConfig } from './config';
+import { dailyClaimRpc, dailyStatusRpc, devSetDayOffsetRpc } from './daily';
 import { isDevMode } from './env';
 import { helloRpc } from './hello';
 import { ensureLeaderboards } from './leaderboard';
@@ -25,9 +26,16 @@ function InitModule(
   initializer.registerRpc('season_submit', seasonSubmitRpc);
   initializer.registerRpc('season_claim', seasonClaimRpc);
   initializer.registerRpc('season_settle', seasonSettleRpc);
+  initializer.registerRpc('daily_status', dailyStatusRpc);
+  initializer.registerRpc('daily_claim', dailyClaimRpc);
+  // Always registered (registration cannot be conditional); rejects unless DEV_MODE=true.
+  initializer.registerRpc('dev_set_day_offset', devSetDayOffsetRpc);
   initializer.registerLeaderboardReset(onLeaderboardReset);
   // Settles a season that ended while the server was down. Never throws.
   settleOnStartup(nk, logger, ctx.env);
+  if (isDevMode(ctx.env)) {
+    logger.warn('DEV_MODE is on: per-minute test season, and players can shift their own daily-reward date. Never use it in production.');
+  }
   logger.info('gold-season-kit %s loaded (dev mode: %s)', KIT_VERSION, isDevMode(ctx.env) ? 'on' : 'off');
 }
 

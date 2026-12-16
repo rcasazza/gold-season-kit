@@ -480,7 +480,7 @@ describe('season (any mode)', () => {
   });
 
   test('server calls (http_key) to player RPCs are refused', async () => {
-    for (const id of ['season_submit', 'season_info']) {
+    for (const id of ['season_submit', 'season_info', 'season_claim', 'daily_status', 'daily_claim']) {
       assertModuleError(await serverRpc(id, '{"gold":5}'), 403, 7, 'a player session is required');
     }
   });
@@ -501,5 +501,148 @@ describe('season (any mode)', () => {
     assert.equal(end.getUTCHours() + end.getUTCMinutes() + end.getUTCSeconds(), 0);
     assert.ok(info.ends_at - info.server_time <= 7 * 86400 && info.ends_at > info.server_time);
     assert.equal(info.ends_at - info.starts_at, 7 * 86400);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Daily rewards (milestone 4): T9.
+// ---------------------------------------------------------------------------
+
+const DAILY_REWARDS = [10, 15, 20, 25, 30, 40, 100];
+
+async function dailyStatus(p) {
+  const res = await rpc('daily_status', p.token);
+  assert.equal(res.status, 200, res.text);
+  return res.result;
+}
+
+async function setDayOffset(p, days, extra = {}) {
+  const res = await rpc('dev_set_day_offset', p.token, { days, ...extra });
+  assert.equal(res.status, 200, res.text);
+  return res.result;
+}
+
+// Offsets are relative to the real UTC date, so keep T9 away from UTC midnight.
+async function awayFromMidnight(p) {
+  const s = await dailyStatus(p);
+  const sinceMidnight = s.server_time % 86400;
+  if (sinceMidnight > 86400 - 60) {
+    await sleep((86400 - sinceMidnight + 5) * 1000); // wait until just past midnight
+  } else if (sinceMidnight < 5) {
+    await sleep((5 - sinceMidnight) * 1000);
+  }
+}
+
+describe('daily rewards (DEV_MODE=true)', () => {
+  test('T9: streak days, same-day rejection, missed day reset, day 7 to day 8', async (t) => {
+    if (!requireDevMode(t)) return;
+    const p = await newPlayer();
+    await awayFromMidnight(p);
+
+    const s0 = await dailyStatus(p);
+    assert.equal(s0.can_claim, true);
+    assert.equal(s0.streak, 0);
+    assert.equal(s0.next_reward, 10);
+    assert.deepEqual(s0.rewards, DAILY_REWARDS);
+    assert.equal(s0.offset_days, 0);
+
+    const steps = [
+      [0, 10, 1], [0, null], [1, 15, 2], [4, 10, 1],
+      [5, 15, 2], [6, 20, 3], [7, 25, 4], [8, 30, 5], [9, 40, 6], [10, 100, 7], [11, 10, 1],
+    ];
+    let total = 0;
+    for (const [days, gold, streak] of steps) {
+      await setDayOffset(p, days);
+      const res = await rpc('daily_claim', p.token);
+      if (gold === null) {
+        assertModuleError(res, 409, 6, 'daily reward already claimed today');
+        continue;
+      }
+      assert.equal(res.status, 200, 'offset ' + days + ': ' + res.text);
+      total += gold;
+      assert.equal(res.result.granted, gold, 'offset ' + days);
+      assert.equal(res.result.streak, streak, 'offset ' + days);
+      assert.equal(res.result.balance, total, 'offset ' + days);
+    }
+    assert.equal(await walletGold(p), 275);
+
+    const after = await dailyStatus(p);
+    assert.equal(after.can_claim, false);
+    assert.equal(after.claimed_today, true);
+    assert.equal(after.streak, 1);
+    assert.equal(after.next_streak, 2);
+    assert.equal(after.next_reward, 15);
+    assert.equal(after.offset_days, 11);
+    assert.ok(after.next_claim_at > after.server_time && after.next_claim_at - after.server_time <= 86400);
+    assert.equal(after.streak_expires_at - after.next_claim_at, 86400);
+
+    // A lower offset is a clock moving back: no second payout.
+    await setDayOffset(p, 3);
+    assertModuleError(await rpc('daily_claim', p.token), 409, 6, 'daily reward already claimed today');
+    assert.equal(await walletGold(p), 275);
+
+    // reset_state starts over.
+    assert.equal((await setDayOffset(p, 0, { reset_state: true })).reset_state, true);
+    assert.equal((await dailyStatus(p)).streak, 0);
+  });
+
+  test('five parallel claims pay once (first claim and a later day)', async (t) => {
+    if (!requireDevMode(t)) return;
+    const p = await newPlayer();
+    await awayFromMidnight(p);
+    for (const [days, expected] of [[0, 10], [1, 25]]) {
+      await setDayOffset(p, days);
+      const results = await Promise.all(Array.from({ length: 5 }, () => rpc('daily_claim', p.token)));
+      const ok = results.filter((r) => r.status === 200);
+      assert.equal(ok.length, 1, results.map((r) => r.status + ' ' + r.text).join('\n'));
+      for (const r of results.filter((x) => x.status !== 200)) assertModuleError(r, 409, 6, 'daily reward already claimed today');
+      assert.equal(await walletGold(p), expected);
+    }
+  });
+
+  test('clients cannot write their daily state directly', async (t) => {
+    if (!requireDevMode(t)) return;
+    const p = await newPlayer();
+    await setDayOffset(p, 0);
+    assert.equal((await rpc('daily_claim', p.token)).status, 200);
+    const forged = JSON.stringify({ last_day: '2000-01-01', streak: 6 });
+    const res = await request('PUT', '/v2/storage', {
+      headers: { Authorization: 'Bearer ' + p.token },
+      body: JSON.stringify({ objects: [{ collection: 'daily', key: 'state', value: forged }] }),
+    });
+    assert.notEqual(res.status, 200, res.text);
+    const status = await dailyStatus(p);
+    assert.equal(status.claimed_today, true);
+    assert.equal(status.streak, 1);
+  });
+
+  test('reset_state works for a player who never claimed', async (t) => {
+    if (!requireDevMode(t)) return;
+    const p = await newPlayer();
+    assert.deepEqual(await setDayOffset(p, 0, { reset_state: true }), { days: 0, today: (await dailyStatus(p)).today, reset_state: true });
+  });
+
+  test('dev_set_day_offset rejects bad input', async (t) => {
+    if (!requireDevMode(t)) return;
+    assertModuleError(await rpc('dev_set_day_offset', player.token, { days: 401 }), 400, 3, 'days must be an integer from -31 to 400');
+    assertModuleError(await rpc('dev_set_day_offset', player.token, { days: '1' }), 400, 3, 'days must be an integer from -31 to 400');
+    assertModuleError(await rpc('dev_set_day_offset', player.token, { days: 1, x: 1 }), 400, 3, 'unknown field: x');
+  });
+});
+
+describe('daily rewards (any mode)', () => {
+  test('daily_claim pays day 1 on the real date for a new player', async () => {
+    const p = await newPlayer();
+    await awayFromMidnight(p);
+    const res = await rpc('daily_claim', p.token);
+    assert.equal(res.status, 200, res.text);
+    assert.equal(res.result.granted, 10);
+    assert.equal(res.result.today, new Date((await dailyStatus(p)).server_time * 1000).toISOString().slice(0, 10));
+    assertModuleError(await rpc('daily_claim', p.token), 409, 6, 'daily reward already claimed today');
+  });
+
+  test('dev_set_day_offset is refused when DEV_MODE is off', async (t) => {
+    if (DEV_MODE) return t.skip('runs with DEV_MODE=false');
+    assertModuleError(await rpc('dev_set_day_offset', player.token, { days: 1 }), 403, 7, 'dev mode is off');
   });
 });
