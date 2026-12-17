@@ -1,8 +1,8 @@
-import { pendingRewards, seasonClaimRpc } from '../src/claim';
+import { pendingRewards, RETRY_GRACE_SEC, RETRY_INTERVAL_SEC, seasonClaimRpc } from '../src/claim';
 import { getConfig } from '../src/config';
 import { Code } from '../src/errors';
 import { ensureLeaderboards } from '../src/leaderboard';
-import { CLAIMS_COLLECTION, REWARDS_COLLECTION } from '../src/rewards';
+import { CLAIMS_COLLECTION, RESULTS_COLLECTION, RETRY_COLLECTION, REWARDS_COLLECTION, SYSTEM_USER_ID } from '../src/rewards';
 import { seasonInfoRpc } from '../src/season';
 import { settleSeason } from '../src/settle';
 import { FakeNakama } from './fakeNakama';
@@ -142,8 +142,9 @@ describe('seasonClaimRpc (T7)', () => {
 
   it('still answers already claimed when removing the leftover fails', () => {
     const { nk, key } = settled({ a: 10 });
+    const original = { ...nk.storage.get(nk.sk(REWARDS_COLLECTION, key, 'a'))!.value };
     claim(nk, 'a', key);
-    nk.storageWrite([{ collection: REWARDS_COLLECTION, key, userId: 'a', value: { gold: 500 } }]);
+    nk.storageWrite([{ collection: REWARDS_COLLECTION, key, userId: 'a', value: original }]); // a settlement re-run's leftover
     nk.storageDeleteError = new Error('db down');
     expectRpcError(() => claim(nk, 'a', key), Code.ALREADY_EXISTS, 'reward already claimed');
   });
@@ -187,8 +188,10 @@ describe('seasonClaimRpc (T7)', () => {
     },
   );
 
-  it('pays in the currency stored with the reward', () => {
+  it('pays in the season currency recorded at settlement, even after the config changes', () => {
     const { nk, key } = settled({ a: 10 });
+    const results = nk.storage.get(nk.sk(RESULTS_COLLECTION, key, SYSTEM_USER_ID))!;
+    results.value = { ...results.value, currency: 'gems' };
     const obj = nk.storage.get(nk.sk(REWARDS_COLLECTION, key, 'a'))!;
     obj.value = { ...obj.value, currency: 'gems' };
     expect(claim(nk, 'a', key)).toEqual(expect.objectContaining({ currency: 'gems', balance: 500 }));
@@ -258,5 +261,224 @@ describe('pendingRewards and season_info', () => {
     const nk = new FakeNakama();
     nk.storageList = () => ({}) as nkruntime.StorageObjectList;
     expect(pendingRewards(nk.asNk(), 'a')).toEqual([]);
+  });
+});
+
+describe('seasonClaimRpc refuses rewards the server never granted', () => {
+  // What a client could create through the storage API before the storage hooks existed.
+  const forge = (nk: FakeNakama, user: string, key: string, value: Record<string, unknown>) =>
+    nk.storageWrite([{ collection: REWARDS_COLLECTION, key, userId: user, value, permissionRead: 1, permissionWrite: 0 }]);
+
+  function refused(nk: FakeNakama, user: string, key: string, reason: RegExp) {
+    const logger = makeLogger();
+    expectRpcError(() => seasonClaimRpc(player(user), logger, nk.asNk(), JSON.stringify({ reward_id: key })), Code.INTERNAL, 'reward is invalid');
+    expect(logger.lines.some((l) => l.startsWith('refused season reward ' + key + ' for ' + user + ': ') && reason.test(l))).toBe(true);
+    expect(nk.wallets.get(user)).toBeUndefined();
+    expect(nk.storage.get(nk.sk(CLAIMS_COLLECTION, key, user))).toBeUndefined();
+  }
+
+  it('an inflated amount for a real season and real score', () => {
+    const { nk, key } = settled({ a: 10, b: 5 });
+    forge(nk, 'b', key, { gold: 1000000, score: 5, rank: 1, currency: 'gold' });
+    refused(nk, 'b', key, /gold 1000000 is not the 300 that score earned/);
+  });
+
+  it('a top-rank amount for a lower score (the rank field is not trusted)', () => {
+    const { nk, key } = settled({ a: 10, b: 5 });
+    forge(nk, 'b', key, { gold: 500, score: 5, rank: 1, currency: 'gold' });
+    refused(nk, 'b', key, /gold 500 is not the 300 that score earned/);
+  });
+
+  it('a score the player did not have', () => {
+    const { nk, key } = settled({ a: 10, b: 5 });
+    forge(nk, 'b', key, { gold: 500, score: 10, rank: 1, currency: 'gold' });
+    refused(nk, 'b', key, /score 10 is not the recorded 5/);
+  });
+
+  it('a season the player did not play', () => {
+    const { nk, key } = settled({ a: 10 });
+    forge(nk, 'c', key, { gold: 25, score: 1, rank: 2, currency: 'gold' });
+    refused(nk, 'c', key, /player has no score in that season/);
+  });
+
+  it('another currency', () => {
+    const { nk, key } = settled({ a: 10 });
+    nk.storage.get(nk.sk(REWARDS_COLLECTION, key, 'a'))!.value.currency = 'gems';
+    refused(nk, 'a', key, /currency gems is not the season currency gold/);
+  });
+
+  it('a leaderboard that does not exist', () => {
+    const { nk, ended } = settled({ a: 10 });
+    const key = 'made_up:' + ended;
+    nk.storageWrite([{ collection: RESULTS_COLLECTION, key, userId: SYSTEM_USER_ID, value: { payouts: [] } }]);
+    forge(nk, 'a', key, { gold: 500, score: 10, rank: 1, currency: 'gold' });
+    refused(nk, 'a', key, /no such season/);
+  });
+
+  it('a leaderboard answer without the player, or with only other players, counts as no score', () => {
+    for (const answer of [{}, { ownerRecords: [{ ownerId: 'someone-else', score: 10 }] }]) {
+      const { nk, key } = settled({ a: 10 });
+      nk.leaderboardRecordsList = () => answer as nkruntime.LeaderboardRecordList;
+      refused(nk, 'a', key, /player has no score in that season/);
+    }
+  });
+
+  it('a season that was never settled answers "try again" (code 14), not paid', () => {
+    const { nk, ended } = settled({ a: 10 });
+    const key = W + ':' + (ended + 604800);
+    forge(nk, 'a', key, { gold: 500, score: 10, rank: 1, currency: 'gold' });
+    expectRpcError(() => claim(nk, 'a', key), Code.UNAVAILABLE, 'season is still being settled, try again shortly');
+    expect(nk.wallets.get('a')).toBeUndefined();
+  });
+
+  it('a season settled before 0.1.2 (no payout table) pays at most the largest configured reward', () => {
+    const { nk, key } = settled({ a: 10, b: 5 });
+    const results = nk.storage.get(nk.sk(RESULTS_COLLECTION, key, SYSTEM_USER_ID))!;
+    const legacy = { ...results.value };
+    delete legacy.payouts;
+    delete legacy.currency;
+    results.value = legacy;
+    expect(claim(nk, 'a', key).granted).toBe(500);
+    forge(nk, 'b', key, { gold: 501, score: 5, rank: 1, currency: 'gold' });
+    refused(nk, 'b', key, /gold 501 is more than any reward/);
+  });
+
+  it('honest top players are paid when participation_gold equals a higher tier', () => {
+    const odd = { ...config, rewards: { ...config.rewards, tiers: [{ max_rank: 1, gold: 500 }, { max_rank: 2, gold: 100 }], participation_gold: 500 } };
+    const nk = new FakeNakama();
+    ensureLeaderboards(nk.asNk(), makeLogger(), odd, {});
+    for (const [u, s] of Object.entries({ a: 30, b: 20, c: 10 })) nk.leaderboardRecordWrite(W, u, 'name-' + u, s, 0, undefined, 'increment');
+    const ended = nk.endPeriod();
+    settleSeason(nk.asNk(), makeLogger(), odd, W, ended, 'hook');
+    const key = W + ':' + ended;
+    expect([claim(nk, 'a', key).granted, claim(nk, 'b', key).granted, claim(nk, 'c', key).granted]).toEqual([500, 100, 500]);
+  });
+
+  it('every honest reward in a season with ties and all tiers is paid', () => {
+    const scores: Record<string, number> = {};
+    for (let i = 1; i <= 60; i++) scores['p' + i] = 200 - i;
+    scores.tie = 199; // ties p1 for rank 1
+    const { nk, key } = settled(scores);
+    let paid = 0;
+    for (const u of Object.keys(scores)) paid += claim(nk, u, key).granted;
+    expect(paid).toBe(500 * 2 + 300 + 150 * 7 + 75 * 40 + 25 * 11);
+  });
+});
+
+describe('seasonClaimRpc finishes a settlement that failed part-way', () => {
+  function partlySettled() {
+    const nk = new FakeNakama();
+    ensureLeaderboards(nk.asNk(), makeLogger(), config, {});
+    nk.leaderboardRecordWrite(W, 'a', 'name-a', 10, 0, undefined, 'increment');
+    nk.leaderboardRecordWrite(W, 'b', 'name-b', 5, 0, undefined, 'increment');
+    const ended = nk.endPeriod();
+    const realWrite = nk.storageWrite.bind(nk);
+    nk.storageWrite = (reqs: nkruntime.StorageWriteRequest[]) => {
+      if (reqs.some((r) => r.collection === REWARDS_COLLECTION && r.userId === 'b')) throw new Error('connection reset');
+      return realWrite(reqs);
+    };
+    expect(() => settleSeason(nk.asNk(), makeLogger(), config, W, ended, 'hook')).toThrow();
+    return { nk, ended, key: W + ':' + ended, heal: () => (nk.storageWrite = realWrite) };
+  }
+
+  it('settles the season and pays once the problem has passed', () => {
+    const { nk, key, heal } = partlySettled();
+    heal();
+    const logger = makeLogger();
+    const out = JSON.parse(seasonClaimRpc(player('a'), logger, nk.asNk(), JSON.stringify({ reward_id: key })));
+    expect(out.granted).toBe(500);
+    expect(nk.storage.get(nk.sk(RESULTS_COLLECTION, key, SYSTEM_USER_ID))!.value.source).toBe('claim');
+    expect(logger.lines).toContain('season ' + key + ' settled by a claim: settled');
+    expect(claim(nk, 'b', key).granted).toBe(300);
+  });
+
+  it('answers "try again" (code 14) while the problem lasts, and logs why', () => {
+    const { nk, key } = partlySettled();
+    const logger = makeLogger();
+    expectRpcError(() => seasonClaimRpc(player('a'), logger, nk.asNk(), JSON.stringify({ reward_id: key })), Code.UNAVAILABLE, 'season is still being settled, try again shortly');
+    expect(logger.lines).toContain('season ' + key + ' settlement retry from a claim failed: connection reset');
+    expect(nk.wallets.get('a')).toBeUndefined();
+  });
+
+  it('does not settle a period that has not ended, a non-kit leaderboard, or when the board lookup fails', () => {
+    const { nk, ended } = partlySettled();
+    const future = W + ':' + (ended + 604800);
+    nk.storageWrite([{ collection: REWARDS_COLLECTION, key: future, userId: 'a', value: { gold: 500, score: 10 } }]);
+    nk.calls = [];
+    expectRpcError(() => claim(nk, 'a', future), Code.UNAVAILABLE, 'season is still being settled, try again shortly');
+    expect(nk.calls).not.toContain('leaderboardRecordsList');
+    const other = 'other_board:' + ended;
+    nk.storageWrite([{ collection: REWARDS_COLLECTION, key: other, userId: 'a', value: { gold: 500, score: 10 } }]);
+    nk.calls = [];
+    expectRpcError(() => claim(nk, 'a', other), Code.UNAVAILABLE, 'season is still being settled, try again shortly');
+    expect(nk.calls).not.toContain('leaderboardsGetId');
+    nk.leaderboardsGetId = () => [];
+    expectRpcError(() => claim(nk, 'a', W + ':' + ended), Code.UNAVAILABLE, 'season is still being settled, try again shortly');
+    nk.leaderboardsGetId = () => {
+      throw 'odd';
+    };
+    const logger = makeLogger();
+    expectRpcError(() => seasonClaimRpc(player('a'), logger, nk.asNk(), JSON.stringify({ reward_id: W + ':' + ended })), Code.UNAVAILABLE, 'season is still being settled, try again shortly');
+    expect(logger.lines).toContain('season ' + W + ':' + ended + ' settlement retry from a claim failed: odd');
+  });
+
+  it('leaves the normal run RETRY_GRACE_SEC after the period ends', () => {
+    const { nk, key, ended, heal } = partlySettled();
+    heal();
+    const now = jest.spyOn(Date, 'now').mockReturnValue((ended + RETRY_GRACE_SEC - 1) * 1000);
+    try {
+      expectRpcError(() => claim(nk, 'a', key), Code.UNAVAILABLE, 'season is still being settled, try again shortly');
+      expect(nk.storage.get(nk.sk(RETRY_COLLECTION, key, SYSTEM_USER_ID))).toBeUndefined();
+      now.mockReturnValue((ended + RETRY_GRACE_SEC) * 1000);
+      expect(claim(nk, 'a', key).granted).toBe(500);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('retries at most once per RETRY_INTERVAL_SEC per season, across players', () => {
+    const { nk, key, ended } = partlySettled();
+    const t0 = ended + 3600;
+    const now = jest.spyOn(Date, 'now').mockReturnValue(t0 * 1000);
+    try {
+      let settles = 0;
+      const realList = nk.leaderboardRecordsList.bind(nk);
+      nk.leaderboardRecordsList = (...args: Parameters<FakeNakama['leaderboardRecordsList']>) => {
+        if (args[1] === undefined) settles++; // settlement lists the whole period; the claim check passes owners
+        return realList(...args);
+      };
+      expectRpcError(() => claim(nk, 'a', key), Code.UNAVAILABLE, 'season is still being settled, try again shortly');
+      expectRpcError(() => claim(nk, 'a', key), Code.UNAVAILABLE, 'season is still being settled, try again shortly');
+      now.mockReturnValue((t0 + RETRY_INTERVAL_SEC - 1) * 1000);
+      expectRpcError(() => claim(nk, 'a', key), Code.UNAVAILABLE, 'season is still being settled, try again shortly');
+      expect(settles).toBe(1);
+      expect(nk.storage.get(nk.sk(RETRY_COLLECTION, key, SYSTEM_USER_ID))!.value).toEqual({ at: t0 });
+      now.mockReturnValue((t0 + RETRY_INTERVAL_SEC) * 1000);
+      expectRpcError(() => claim(nk, 'a', key), Code.UNAVAILABLE, 'season is still being settled, try again shortly');
+      expect(settles).toBe(2);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('skips the retry when another claim wins the marker', () => {
+    const { nk, key, heal } = partlySettled();
+    heal();
+    const realWrite = nk.storageWrite.bind(nk);
+    nk.storageWrite = (reqs: nkruntime.StorageWriteRequest[]) => {
+      if (reqs[0].collection === RETRY_COLLECTION) throw new Error('Storage write rejected - version check failed.');
+      return realWrite(reqs);
+    };
+    expectRpcError(() => claim(nk, 'a', key), Code.UNAVAILABLE, 'season is still being settled, try again shortly');
+    expect(nk.storage.get(nk.sk(RESULTS_COLLECTION, key, SYSTEM_USER_ID))).toBeUndefined();
+  });
+
+  it('does not settle a period from before the leaderboard existed', () => {
+    const { nk, ended } = partlySettled();
+    const old = W + ':' + (ended - 604800 * 3);
+    nk.storageWrite([{ collection: REWARDS_COLLECTION, key: old, userId: 'a', value: { gold: 500, score: 10 } }]);
+    nk.calls = [];
+    expectRpcError(() => claim(nk, 'a', old), Code.UNAVAILABLE, 'season is still being settled, try again shortly');
+    expect(nk.calls).not.toContain('leaderboardRecordsList');
   });
 });

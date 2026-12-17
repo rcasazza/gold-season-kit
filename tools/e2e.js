@@ -684,3 +684,59 @@ describe('daily rewards (any mode)', () => {
     assertModuleError(await rpc('dev_set_day_offset', player.token, { days: 1 }), 403, 7, 'dev mode is off');
   });
 });
+
+describe('storage guards (any mode)', () => {
+  const PROTECTED = ['season_rewards', 'season_claims', 'season_results', 'season_retry', 'season_ratelimit', 'daily', 'daily_dev'];
+  const write = (p, objects) => request('PUT', '/v2/storage', { headers: { Authorization: 'Bearer ' + p.token }, body: JSON.stringify({ objects }) });
+  const remove = (p, objectIds) => request('PUT', '/v2/storage/delete', { headers: { Authorization: 'Bearer ' + p.token }, body: JSON.stringify({ object_ids: objectIds }) });
+  const listOwn = (p, collection) => request('GET', '/v2/storage/' + collection + '?user_id=' + p.userId + '&limit=10', { headers: { Authorization: 'Bearer ' + p.token } });
+
+  test('a player cannot create objects in any kit collection, so a forged reward cannot be claimed', async () => {
+    const p = await newPlayer();
+    const key = 'gold_season_v1:1797206400';
+    const forged = JSON.stringify({ reward_id: key, season_id: 'gold_season_v1', ends_at: 1797206400, rank: 1, score: 1, gold: 1000000, currency: 'gold' });
+    for (const collection of PROTECTED) {
+      const res = await write(p, [{ collection, key: collection === 'daily' ? 'state' : key, value: forged, permission_read: 1, permission_write: 0 }]);
+      assert.equal(res.status, 403, collection + ': ' + res.text);
+      assert.match(res.json.message, new RegExp(collection + ' is written by the server only'));
+      const list = await listOwn(p, collection);
+      assert.equal(list.status, 200, list.text);
+      assert.deepEqual(list.json.objects || [], [], collection + ' must stay empty');
+    }
+    const claim = await rpc('season_claim', p.token, { reward_id: key });
+    assertModuleError(claim, 404, 5, 'reward not found');
+    const account = await request('GET', '/v2/account', { headers: { Authorization: 'Bearer ' + p.token } });
+    assert.equal(JSON.parse(account.json.wallet || '{}').gold || 0, 0);
+  });
+
+  test('a forged streak cannot be planted before the first daily claim', async () => {
+    const p = await newPlayer();
+    const res = await write(p, [{ collection: 'daily', key: 'state', value: JSON.stringify({ last_day: '2000-01-01', streak: 6 }) }]);
+    assert.equal(res.status, 403, res.text);
+    const claim = await rpc('daily_claim', p.token);
+    assert.equal(claim.status, 200, claim.text);
+    assert.equal(claim.result.streak, 1);
+  });
+
+  test('one protected object refuses the whole write, and players cannot delete kit objects', async () => {
+    const p = await newPlayer();
+    const mixed = await write(p, [
+      { collection: 'my_game', key: 'save', value: '{"level":3}' },
+      { collection: 'season_rewards', key: 'x:1', value: '{"gold":5}' },
+    ]);
+    assert.equal(mixed.status, 403, mixed.text);
+    assert.deepEqual((await listOwn(p, 'my_game')).json.objects || [], []);
+    assert.equal((await rpc('daily_claim', p.token)).status, 200);
+    const del = await remove(p, [{ collection: 'daily', key: 'state' }]);
+    assert.equal(del.status, 403, del.text);
+    const status = await rpc('daily_status', p.token);
+    assert.equal(status.result.claimed_today, true);
+  });
+
+  test("the game's own collections still work", async () => {
+    const p = await newPlayer();
+    const res = await write(p, [{ collection: 'my_game', key: 'save', value: '{"level":3}' }]);
+    assert.equal(res.status, 200, res.text);
+    assert.equal((await remove(p, [{ collection: 'my_game', key: 'save' }])).status, 200);
+  });
+});

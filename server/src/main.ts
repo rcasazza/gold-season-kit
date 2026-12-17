@@ -1,6 +1,7 @@
 import { getConfig } from './config';
 import { dailyClaimRpc, dailyStatusRpc, devSetDayOffsetRpc } from './daily';
 import { isDevMode } from './env';
+import { beforeDeleteStorageObjects, beforeWriteStorageObjects } from './guard';
 import { helloRpc } from './hello';
 import { ensureLeaderboards } from './leaderboard';
 import { seasonClaimRpc } from './claim';
@@ -31,6 +32,9 @@ function InitModule(
   // Always registered (registration cannot be conditional); rejects unless DEV_MODE=true.
   initializer.registerRpc('dev_set_day_offset', devSetDayOffsetRpc);
   initializer.registerLeaderboardReset(onLeaderboardReset);
+  // Clients may not create, change or delete the kit's storage objects (see guard.ts).
+  initializer.registerBeforeWriteStorageObjects(beforeWriteStorageObjects);
+  initializer.registerBeforeDeleteStorageObjects(beforeDeleteStorageObjects);
   // Settles a season that ended while the server was down. Never throws.
   settleOnStartup(nk, logger, ctx.env);
   if (isDevMode(ctx.env)) {

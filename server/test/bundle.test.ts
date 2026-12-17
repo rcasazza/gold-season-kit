@@ -34,13 +34,16 @@ function init(env: Record<string, string> = {}, fake = new FakeNakama()) {
   const sandbox = loadBundle();
   const rpcs: Registered[] = [];
   const hooks: Function[] = [];
+  const storageHooks: { kind: string; fn: Function }[] = [];
   const initializer = {
     registerRpc: (id: string, fn: Function) => rpcs.push({ id, fn }),
     registerLeaderboardReset: (fn: Function) => hooks.push(fn),
+    registerBeforeWriteStorageObjects: (fn: Function) => storageHooks.push({ kind: 'write', fn }),
+    registerBeforeDeleteStorageObjects: (fn: Function) => storageHooks.push({ kind: 'delete', fn }),
   };
   const logger = makeLogger();
   sandbox.InitModule!(makeCtx({ env }), logger, nk, initializer);
-  return { sandbox, rpcs, hooks, logger, fake, nk };
+  return { sandbox, rpcs, hooks, storageHooks, logger, fake, nk };
 }
 
 describe('built bundle', () => {
@@ -61,6 +64,25 @@ describe('built bundle', () => {
   it('registers the reset hook as a top-level function', () => {
     const { sandbox, hooks } = init();
     expect(hooks).toEqual([(sandbox as Record<string, unknown>).onLeaderboardReset]);
+  });
+
+  it('registers the storage guards as top-level functions, and they refuse kit collections', () => {
+    const { sandbox, storageHooks } = init();
+    const s = sandbox as Record<string, unknown>;
+    expect(storageHooks).toEqual([
+      { kind: 'write', fn: s.beforeWriteStorageObjects },
+      { kind: 'delete', fn: s.beforeDeleteStorageObjects },
+    ]);
+    const write = storageHooks[0].fn;
+    let thrown: unknown;
+    try {
+      write(makeCtx({ userId: 'u' }), makeLogger(), new FakeNakama().asNk(), { objects: [{ collection: 'season_rewards', key: 'k', value: '{}' }] });
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toEqual({ code: 7, message: 'season_rewards is written by the server only' });
+    const ok = { objects: [{ collection: 'my_game', key: 'k', value: '{}' }] };
+    expect(write(makeCtx({ userId: 'u' }), makeLogger(), new FakeNakama().asNk(), ok)).toBe(ok);
   });
 
   it('logs the version and dev mode off by default', () => {

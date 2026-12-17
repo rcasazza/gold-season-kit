@@ -1,5 +1,5 @@
 import { getConfig } from '../src/config';
-import { competitionRanks, REWARD_ID_PATTERN, rewardFor, rewardKey } from '../src/rewards';
+import { competitionRanks, REWARD_ID_PATTERN, rewardFor, rewardKey, payoutFor, payoutTable } from '../src/rewards';
 
 const config = getConfig();
 
@@ -53,4 +53,33 @@ describe('rewardKey and REWARD_ID_PATTERN', () => {
     'rejects %j',
     (id) => expect(REWARD_ID_PATTERN.test(id)).toBe(false),
   );
+});
+
+describe('payoutTable and payoutFor', () => {
+  it('give the lowest score that earned each amount, highest first', () => {
+    const table = payoutTable([
+      { score: 10, gold: 500 },
+      { score: 10, gold: 500 },
+      { score: 8, gold: 300 },
+      { score: 7, gold: 300 },
+      { score: 3, gold: 25 },
+    ]);
+    expect(table).toEqual([{ min_score: 10, gold: 500 }, { min_score: 7, gold: 300 }, { min_score: 3, gold: 25 }]);
+    expect([11, 10, 9, 7, 6, 3, 2, 0].map((s) => payoutFor(table, s))).toEqual([500, 500, 300, 300, 25, 25, 0, 0]);
+  });
+
+  it('do not depend on entry order', () => {
+    expect(payoutTable([{ score: 3, gold: 25 }, { score: 10, gold: 500 }, { score: 4, gold: 25 }])).toEqual([{ min_score: 10, gold: 500 }, { min_score: 3, gold: 25 }]);
+  });
+
+  it('keep an amount that appears twice in two places (participation equal to a higher tier)', () => {
+    const table = payoutTable([{ score: 30, gold: 500 }, { score: 20, gold: 100 }, { score: 10, gold: 500 }, { score: 5, gold: 500 }]);
+    expect(table).toEqual([{ min_score: 30, gold: 500 }, { min_score: 20, gold: 100 }, { min_score: 5, gold: 500 }]);
+    expect([30, 25, 20, 15, 10, 5, 4].map((s) => payoutFor(table, s))).toEqual([500, 100, 100, 500, 500, 500, 0]);
+  });
+
+  it('pay nothing for an empty season', () => {
+    expect(payoutTable([])).toEqual([]);
+    expect(payoutFor([], 100)).toBe(0);
+  });
 });

@@ -168,7 +168,21 @@ export class FakeNakama {
     }
     this.periodStart = ended;
     this.periodEnd = ended + length;
+    this.endedPeriods.push(ended);
     return ended;
+  }
+
+  // Ended period ends stand in for the cron's matches; before the first, weekly steps back
+  // from the initial period end. Matches at or before `timestamp`.
+  endedPeriods: number[] = [];
+  cronPrevCalls: [string, number][] = [];
+  cronPrevError: Error | null = null;
+  cronPrev(cron: string, timestamp: number): number {
+    this.cronPrevCalls.push([cron, timestamp]);
+    if (this.cronPrevError) throw this.cronPrevError;
+    const earlier = this.endedPeriods.filter((e) => e <= timestamp);
+    if (earlier.length > 0) return Math.max(...earlier);
+    return 1766361600 - 604800 * Math.ceil((1766361600 - timestamp) / 604800);
   }
 
   storageList(userId: string, collection: string, limit = 100, cursor?: string): nkruntime.StorageObjectList {
@@ -248,6 +262,14 @@ export class FakeNakama {
       this.ledger.length = ledgerLength;
       throw e;
     }
+  }
+
+  // Every user id exists except those in deletedUsers.
+  usersGetIdError: Error | null = null;
+  usersGetId(ids: string[]): nkruntime.User[] {
+    this.calls.push('usersGetId');
+    if (this.usersGetIdError) throw this.usersGetIdError;
+    return ids.filter((id) => !this.deletedUsers.has(id)).map((id) => ({ userId: id }) as nkruntime.User);
   }
 
   asNk(): nkruntime.Nakama {

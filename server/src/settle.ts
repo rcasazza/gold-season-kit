@@ -9,12 +9,13 @@ import {
   RESULTS_COLLECTION,
   rewardFor,
   rewardKey,
+  payoutTable,
   REWARDS_COLLECTION,
   SNAPSHOT_SIZE,
   SYSTEM_USER_ID,
 } from './rewards';
 
-export type SettleSource = 'hook' | 'startup' | 'rpc';
+export type SettleSource = 'hook' | 'startup' | 'rpc' | 'claim';
 export type SettleStatus = 'settled' | 'already_settled' | 'empty' | 'skipped';
 
 export interface SettleResult {
@@ -26,6 +27,9 @@ export interface SettleResult {
 
 export const PAGE_SIZE = 1000;
 export const BATCH_SIZE = 100;
+// How many periods before the latest the startup check and reset hook look at, to settle a
+// season whose settlement failed (for example a database error while writing rewards).
+export const CATCH_UP_PERIODS = 4;
 
 interface PeriodRecord {
   ownerId: string;
@@ -76,13 +80,36 @@ function readResults(nk: nkruntime.Nakama, key: string): nkruntime.StorageObject
   return found && found.length > 0 ? found[0] : null;
 }
 
-// Runs `write` on the whole batch; if that fails (for example one account was deleted after
-// the season, which breaks the foreign key for the whole batch), retries item by item and
-// skips items that still fail.
-function writeWithFallback<T>(items: T[], write: (batch: T[]) => void, logger: nkruntime.Logger, label: string): void {
-  if (items.length === 0) {
+// Writes reward entries. If a batch fails, retries one at a time: an entry whose account was
+// deleted after the season (its write breaks the foreign key and fails the whole batch) is
+// skipped; any other failure throws, so no snapshot is written and the season stays
+// unsettled for the next run (startup check or season_settle) instead of losing rewards.
+function writeRewards(nk: nkruntime.Nakama, writes: nkruntime.StorageWriteRequest[], logger: nkruntime.Logger, label: string): void {
+  if (writes.length === 0) {
     return;
   }
+  try {
+    nk.storageWrite(writes);
+    return;
+  } catch (e) {
+    logger.warn('%s: batch of %d failed (%s); retrying one at a time', label, writes.length, errorMessage(e));
+  }
+  for (let i = 0; i < writes.length; i++) {
+    try {
+      nk.storageWrite([writes[i]]);
+    } catch (e) {
+      const users = nk.usersGetId([writes[i].userId || '']);
+      if (users && users.length > 0) {
+        throw e; // the account exists, so this isn't a deleted player: stop and retry later
+      }
+      logger.warn('%s: skipped deleted account %s', label, writes[i].userId);
+    }
+  }
+}
+
+// Sends notifications in one call; if that fails, one at a time, skipping any that still
+// fail (a lost notification loses no reward: it stays in pending_rewards).
+function writeWithFallback<T>(items: T[], write: (batch: T[]) => void, logger: nkruntime.Logger, label: string): void {
   try {
     write(items);
     return;
@@ -158,7 +185,7 @@ export function settleSeason(
         permissionWrite: 0,
       });
     }
-    writeWithFallback(writes, (items) => nk.storageWrite(items), logger, 'season ' + key + ' rewards');
+    writeRewards(nk, writes, logger, 'season ' + key + ' rewards');
   }
 
   const top = [];
@@ -179,6 +206,9 @@ export function settleSeason(
           participants: records.length,
           rewarded: rewards.length,
           top: top,
+          // What each score earned; season_claim checks rewards against it.
+          currency: currency,
+          payouts: payoutTable(rewards),
         },
         version: '*',
         permissionRead: 0,
@@ -225,6 +255,67 @@ export function settleLatest(nk: nkruntime.Nakama, logger: nkruntime.Logger, con
   return settleSeason(nk, logger, config, leaderboardId, prev, source);
 }
 
+function cronFor(config: KitConfig, leaderboardId: string): string {
+  return leaderboardId === config.season.test_leaderboard_id ? config.season.test_reset_cron : config.season.reset_cron;
+}
+
+// Settles any of the CATCH_UP_PERIODS periods before `after` that are still unsettled. A
+// settled period costs one storage read; an empty one (never given a snapshot) one leaderboard
+// read. Never throws; failures are logged.
+export function settleEarlier(nk: nkruntime.Nakama, logger: nkruntime.Logger, config: KitConfig, leaderboardId: string, after: number, source: SettleSource): void {
+  let createTime: number;
+  try {
+    const boards = nk.leaderboardsGetId([leaderboardId]);
+    if (!boards || boards.length === 0) {
+      return;
+    }
+    createTime = boards[0].createTime;
+  } catch (e) {
+    logger.error('season %s catch-up skipped: %s', leaderboardId, errorMessage(e));
+    return;
+  }
+  const cron = cronFor(config, leaderboardId);
+  let expiry = after;
+  for (let i = 0; i < CATCH_UP_PERIODS; i++) {
+    let previous: number;
+    try {
+      previous = nk.cronPrev(cron, expiry - 1);
+    } catch (e) {
+      logger.error('season %s catch-up skipped: %s', leaderboardId, errorMessage(e));
+      return;
+    }
+    if (!(previous < expiry)) {
+      return; // never loop on an unexpected answer
+    }
+    expiry = previous;
+    if (!(expiry > createTime)) {
+      return;
+    }
+    try {
+      const result = settleSeason(nk, logger, config, leaderboardId, expiry, source);
+      if (result.status === 'settled') {
+        logger.warn('season %s:%d settled late by the %s catch-up', leaderboardId, expiry, source);
+      }
+    } catch (e) {
+      logger.error('season %s:%d still unsettled: %s (run season_settle with {"leaderboard_id":"%s","expiry":%d})', leaderboardId, expiry, errorMessage(e), leaderboardId, expiry);
+    }
+  }
+}
+
+// The leaderboard's last ended period, or null if there is none or it can't be read.
+function latestEnded(nk: nkruntime.Nakama, leaderboardId: string): number | null {
+  try {
+    const boards = nk.leaderboardsGetId([leaderboardId]);
+    if (!boards || boards.length === 0) {
+      return null;
+    }
+    const prev = boards[0].prevReset;
+    return typeof prev === 'number' && prev > boards[0].createTime ? prev : null;
+  } catch (_e) {
+    return null;
+  }
+}
+
 // Called from InitModule: Nakama's scheduler only schedules future resets, so a reset that
 // passed while the server was down never fires the hook (leaderboard_scheduler.go, v3.43.0).
 // Never throws: a settlement problem must not stop the server.
@@ -232,11 +323,17 @@ export function settleOnStartup(nk: nkruntime.Nakama, logger: nkruntime.Logger, 
   const config = getConfig();
   const ids = kitLeaderboardIds(config, env);
   for (let i = 0; i < ids.length; i++) {
+    let latest: number | null = null;
     try {
       const result = settleLatest(nk, logger, config, ids[i], 'startup');
       logger.info('startup season check %s: %s', ids[i], result.status);
+      latest = result.expiry;
     } catch (e) {
       logger.error('startup season check %s failed: %s (run season_settle to retry)', ids[i], errorMessage(e));
+      latest = latestEnded(nk, ids[i]);
+    }
+    if (latest !== null) {
+      settleEarlier(nk, logger, config, ids[i], latest, 'startup');
     }
   }
 }
@@ -261,8 +358,9 @@ export function onLeaderboardReset(
       logger.debug('season %s:%d reset hook: %s', leaderboard.id, reset, result.status);
     }
   } catch (e) {
-    logger.error('season %s:%d settlement failed in reset hook: %s (run season_settle to retry)', leaderboard.id, reset, errorMessage(e));
+    logger.error('season %s:%d settlement failed in reset hook: %s (retried at the next reset, startup or claim; or run season_settle with {"leaderboard_id":"%s","expiry":%d})', leaderboard.id, reset, errorMessage(e), leaderboard.id, reset);
   }
+  settleEarlier(nk, logger, config, leaderboard.id, reset, 'hook');
 }
 
 // Server-only catch-up. Input {} settles the latest ended period of each kit leaderboard;

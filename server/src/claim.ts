@@ -2,12 +2,112 @@ import { requireUserId } from './auth';
 import { getConfig } from './config';
 import { Code, rpcError } from './errors';
 import { allowKeys, parseObjectPayload } from './payload';
-import { CLAIMS_COLLECTION, REWARD_ID_PATTERN, REWARDS_COLLECTION } from './rewards';
+import { KitConfig } from './config';
+import { kitLeaderboardIds, settleSeason } from './settle';
+import { CLAIMS_COLLECTION, Payout, payoutFor, RESULTS_COLLECTION, RETRY_COLLECTION, REWARD_ID_PATTERN, REWARDS_COLLECTION, SYSTEM_USER_ID } from './rewards';
 
 export const MAX_PENDING_PAGES = 50;
 export const PENDING_PAGE_SIZE = 100;
 export const MAX_PENDING_SHOWN = 100;
 const CLAIM_ATTEMPTS = 2;
+// A claim retries a season's settlement only once the normal run has had this long (seconds
+// after the period ended), and at most once per RETRY_INTERVAL_SEC per season across all players.
+export const RETRY_GRACE_SEC = 300;
+export const RETRY_INTERVAL_SEC = 60;
+
+// The largest reward the current config can pay; used only for seasons settled before 0.1.2,
+// whose snapshots have no payout table.
+function maxReward(config: KitConfig): number {
+  let max = config.rewards.participation_gold;
+  for (let i = 0; i < config.rewards.tiers.length; i++) {
+    max = Math.max(max, config.rewards.tiers[i].gold);
+  }
+  return max;
+}
+
+// Checks a stored reward against what the server itself recorded, so a reward object a client
+// managed to create (possible before 0.1.2 added storage hooks) can't be claimed: the season
+// must be settled, the player must have that score in it, and the amount and currency must be
+// what the season's payout table gives for that score. Returns a reason, or null if valid.
+function forgeryReason(
+  nk: nkruntime.Nakama,
+  config: KitConfig,
+  rewardId: string,
+  userId: string,
+  reward: nkruntime.StorageObject,
+  results: nkruntime.StorageObject,
+): string | null {
+  const sep = rewardId.lastIndexOf(':');
+  const leaderboardId = rewardId.slice(0, sep);
+  const expiry = Number(rewardId.slice(sep + 1));
+  const v = reward.value;
+  const snapshot = results.value;
+  const currency = typeof snapshot.currency === 'string' ? snapshot.currency : config.rewards.currency;
+  if (v.currency !== undefined && v.currency !== currency) {
+    return 'currency ' + v.currency + ' is not the season currency ' + currency;
+  }
+  let record: nkruntime.LeaderboardRecord | null = null;
+  try {
+    const list = nk.leaderboardRecordsList(leaderboardId, [userId], 1, undefined, expiry);
+    const owners = (list && list.ownerRecords) || [];
+    for (let i = 0; i < owners.length; i++) {
+      if (owners[i].ownerId === userId) {
+        record = owners[i];
+      }
+    }
+  } catch (_e) {
+    return 'no such season';
+  }
+  if (record === null) {
+    return 'player has no score in that season';
+  }
+  if (record.score !== v.score) {
+    return 'score ' + v.score + ' is not the recorded ' + record.score;
+  }
+  if (Array.isArray(snapshot.payouts)) {
+    const expected = payoutFor(snapshot.payouts as Payout[], record.score);
+    return v.gold === expected ? null : 'gold ' + v.gold + ' is not the ' + expected + ' that score earned';
+  }
+  return v.gold <= maxReward(config) ? null : 'gold ' + v.gold + ' is more than any reward';
+}
+
+// Settles the reward's period if it is an ended period of a kit leaderboard, the normal run has
+// had RETRY_GRACE_SEC, and no claim has tried in the last RETRY_INTERVAL_SEC (a create-or-update
+// marker decides which of several concurrent claims runs it). Never throws.
+function retrySettlement(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, config: KitConfig, rewardId: string): void {
+  const sep = rewardId.lastIndexOf(':');
+  const leaderboardId = rewardId.slice(0, sep);
+  const expiry = Number(rewardId.slice(sep + 1));
+  try {
+    if (kitLeaderboardIds(config, ctx.env).indexOf(leaderboardId) < 0) {
+      return;
+    }
+    const boards = nk.leaderboardsGetId([leaderboardId]);
+    const board = boards && boards.length > 0 ? boards[0] : null;
+    if (!board || typeof board.prevReset !== 'number' || expiry > board.prevReset || expiry <= board.createTime) {
+      return;
+    }
+    const now = Math.floor(Date.now() / 1000);
+    if (now - expiry < RETRY_GRACE_SEC) {
+      return;
+    }
+    const marker = readOwn(nk, RETRY_COLLECTION, rewardId, SYSTEM_USER_ID);
+    if (marker && typeof marker.value.at === 'number' && now - marker.value.at < RETRY_INTERVAL_SEC) {
+      return;
+    }
+    try {
+      nk.storageWrite([
+        { collection: RETRY_COLLECTION, key: rewardId, userId: SYSTEM_USER_ID, value: { at: now }, version: marker ? marker.version : '*', permissionRead: 0, permissionWrite: 0 },
+      ]);
+    } catch (_e) {
+      return; // another claim is retrying it
+    }
+    const result = settleSeason(nk, logger, config, leaderboardId, expiry, 'claim');
+    logger.warn('season %s settled by a claim: %s', rewardId, result.status);
+  } catch (e) {
+    logger.error('season %s settlement retry from a claim failed: %s', rewardId, e instanceof Error ? e.message : String(e));
+  }
+}
 
 function readOwn(nk: nkruntime.Nakama, collection: string, key: string, userId: string): nkruntime.StorageObject | null {
   const found = nk.storageRead([{ collection: collection, key: key, userId: userId }]);
@@ -39,6 +139,22 @@ export function seasonClaimRpc(ctx: nkruntime.Context, logger: nkruntime.Logger,
   const currency = typeof reward.value.currency === 'string' ? reward.value.currency : config.rewards.currency;
   if (typeof gold !== 'number' || gold % 1 !== 0 || gold <= 0) {
     logger.error('season reward %s for %s has invalid gold %v', rewardId, userId, gold);
+    throw rpcError(Code.INTERNAL, 'reward is invalid');
+  }
+  // Settlement writes rewards first and the results snapshot last.
+  let results = readOwn(nk, RESULTS_COLLECTION, rewardId, SYSTEM_USER_ID);
+  if (!results) {
+    // A reward without a snapshot: settlement is running, or failed part-way. Finish it here
+    // (re-runs are safe), so players don't wait for the next reset or a restart.
+    retrySettlement(ctx, logger, nk, config, rewardId);
+    results = readOwn(nk, RESULTS_COLLECTION, rewardId, SYSTEM_USER_ID);
+    if (!results) {
+      throw rpcError(Code.UNAVAILABLE, 'season is still being settled, try again shortly');
+    }
+  }
+  const forged = forgeryReason(nk, config, rewardId, userId, reward, results);
+  if (forged !== null) {
+    logger.warn('refused season reward %s for %s: %s', rewardId, userId, forged);
     throw rpcError(Code.INTERNAL, 'reward is invalid');
   }
 

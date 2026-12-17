@@ -2,7 +2,7 @@ import { getConfig } from '../src/config';
 import { Code } from '../src/errors';
 import { ensureLeaderboards } from '../src/leaderboard';
 import { CLAIMS_COLLECTION, RESULTS_COLLECTION, REWARDS_COLLECTION, SYSTEM_USER_ID } from '../src/rewards';
-import { kitLeaderboardIds, listPeriod, onLeaderboardReset, seasonSettleRpc, settleLatest, settleOnStartup, settleSeason } from '../src/settle';
+import { CATCH_UP_PERIODS, kitLeaderboardIds, listPeriod, onLeaderboardReset, settleEarlier, seasonSettleRpc, settleLatest, settleOnStartup, settleSeason } from '../src/settle';
 import { FakeNakama } from './fakeNakama';
 import { expectRpcError, makeCtx, makeLogger } from './helpers';
 
@@ -227,8 +227,54 @@ describe('settleSeason', () => {
     expect(reward(nk, key, 'b')!.value).toEqual(expect.objectContaining({ rank: 3, gold: 300 }));
     expect(reward(nk, key, 'gone')).toBeUndefined();
     expect(nk.notifications.map((n) => n.userId)).toEqual(['a', 'b']);
-    expect(logger.lines.filter((l) => l.includes('skipped one item'))).toHaveLength(2);
+    expect(logger.lines.filter((l) => l.includes('skipped deleted account gone'))).toHaveLength(1);
+    expect(logger.lines.filter((l) => l.includes('skipped one item'))).toHaveLength(1); // its notification
     expect(logger.lines.filter((l) => l.includes('retrying one at a time'))).toHaveLength(2);
+  });
+
+  it('stops without settling when a reward write fails for an account that exists, so a re-run pays everyone', () => {
+    const nk = setup();
+    score(nk, W, 'a', 10);
+    score(nk, W, 'b', 5);
+    const ended = nk.endPeriod();
+    const key = W + ':' + ended;
+    const realWrite = nk.storageWrite.bind(nk);
+    let failing = true;
+    nk.storageWrite = (reqs: nkruntime.StorageWriteRequest[]) => {
+      if (failing && reqs.some((r) => r.collection === REWARDS_COLLECTION && r.userId === 'b')) throw new Error('connection reset');
+      return realWrite(reqs);
+    };
+    const logger = makeLogger();
+    expect(() => settleSeason(nk.asNk(), logger, config, W, ended, 'hook')).toThrow('connection reset');
+    expect(nk.storage.get(nk.sk(RESULTS_COLLECTION, key, SYSTEM_USER_ID))).toBeUndefined(); // not marked settled
+    expect(nk.notifications).toEqual([]);
+    failing = false;
+    expect(settleSeason(nk.asNk(), makeLogger(), config, W, ended, 'rpc').status).toBe('settled');
+    expect(reward(nk, key, 'a')!.value.gold).toBe(500);
+    expect(reward(nk, key, 'b')!.value.gold).toBe(300);
+  });
+
+  it('stops without settling when the deleted-account check itself fails', () => {
+    const nk = setup();
+    score(nk, W, 'a', 10);
+    score(nk, W, 'gone', 7);
+    const ended = nk.endPeriod();
+    nk.deletedUsers.add('gone');
+    nk.usersGetIdError = new Error('db down');
+    expect(() => settleSeason(nk.asNk(), makeLogger(), config, W, ended, 'hook')).toThrow('db down');
+    expect(nk.storage.get(nk.sk(RESULTS_COLLECTION, W + ':' + ended, SYSTEM_USER_ID))).toBeUndefined();
+  });
+
+  it('records the season currency and payout table in the results snapshot', () => {
+    const nk = setup();
+    score(nk, W, 'a', 10);
+    score(nk, W, 'b', 10);
+    score(nk, W, 'c', 5);
+    const ended = nk.endPeriod();
+    settleSeason(nk.asNk(), makeLogger(), config, W, ended, 'hook');
+    const snap = nk.storage.get(nk.sk(RESULTS_COLLECTION, W + ':' + ended, SYSTEM_USER_ID))!.value;
+    expect(snap.currency).toBe('gold');
+    expect(snap.payouts).toEqual([{ min_score: 10, gold: 500 }, { min_score: 5, gold: 300 }]);
   });
 
   it('sends notifications Nakama accepts (no null senderId)', () => {
@@ -367,7 +413,9 @@ describe('onLeaderboardReset', () => {
     nk.storageRead = () => { throw new Error('db down'); };
     const logger = makeLogger();
     expect(() => onLeaderboardReset(makeCtx({ env: {} }), logger, nk.asNk(), board(W), 1766361600)).not.toThrow();
-    expect(logger.lines).toContain('season gold_season_v1:1766361600 settlement failed in reset hook: db down (run season_settle to retry)');
+    expect(logger.lines).toContain(
+      'season gold_season_v1:1766361600 settlement failed in reset hook: db down (retried at the next reset, startup or claim; or run season_settle with {"leaderboard_id":"gold_season_v1","expiry":1766361600})',
+    );
   });
 });
 
@@ -446,5 +494,124 @@ describe('seasonSettleRpc', () => {
     const nk = setup();
     nk.boards.get(W)!.prevReset = 0;
     expectRpcError(() => call(nk, JSON.stringify({ leaderboard_id: W, expiry: nk.boards.get(W)!.createTime + 1 })), Code.INVALID_ARGUMENT);
+  });
+});
+
+describe('catching up a season whose settlement failed', () => {
+  const board = (id: string) => ({ id }) as nkruntime.Leaderboard;
+
+  // A season whose reward write failed for an existing account: rewards partly written, no snapshot.
+  function failedSeason() {
+    const nk = setup();
+    score(nk, W, 'a', 10);
+    score(nk, W, 'b', 5);
+    const ended = nk.endPeriod();
+    const realWrite = nk.storageWrite.bind(nk);
+    nk.storageWrite = (reqs: nkruntime.StorageWriteRequest[]) => {
+      if (reqs.some((r) => r.collection === REWARDS_COLLECTION && r.userId === 'b')) throw new Error('connection reset');
+      return realWrite(reqs);
+    };
+    onLeaderboardReset(makeCtx({ env: {} }), makeLogger(), nk.asNk(), board(W), ended);
+    expect(results(nk, W + ':' + ended)).toBeUndefined();
+    nk.storageWrite = realWrite;
+    return { nk, ended, key: W + ':' + ended };
+  }
+
+  it('the next reset settles the earlier failed season too', () => {
+    const { nk, key } = failedSeason();
+    const next = nk.endPeriod();
+    const logger = makeLogger();
+    onLeaderboardReset(makeCtx({ env: {} }), logger, nk.asNk(), board(W), next);
+    expect(results(nk, key)!.value.source).toBe('hook');
+    expect(reward(nk, key, 'b')!.value.gold).toBe(300);
+    expect(logger.lines).toContain('season ' + key + ' settled late by the hook catch-up');
+  });
+
+  it('the startup check settles it', () => {
+    const { nk, key } = failedSeason();
+    nk.endPeriod();
+    const logger = makeLogger();
+    settleOnStartup(nk.asNk(), logger, {});
+    expect(results(nk, key)!.value.source).toBe('startup');
+    expect(logger.lines).toContain('season ' + key + ' settled late by the startup catch-up');
+  });
+
+  it('looks back at most CATCH_UP_PERIODS periods and stops at the board creation', () => {
+    const nk = setup();
+    const ends: number[] = [];
+    for (let i = 0; i < 7; i++) ends.push(nk.endPeriod());
+    nk.cronPrevCalls = [];
+    settleEarlier(nk.asNk(), makeLogger(), config, W, ends[6], 'hook');
+    // Asks for the match before each period end in turn: ends[6], ends[5], ... CATCH_UP_PERIODS times.
+    const asked = [];
+    for (let k = 0; k < CATCH_UP_PERIODS; k++) asked.push([config.season.reset_cron, ends[6 - k] - 1]);
+    expect(nk.cronPrevCalls).toEqual(asked);
+    const young = setup(DEV);
+    const first = young.endPeriod();
+    young.cronPrevCalls = [];
+    settleEarlier(young.asNk(), makeLogger(), config, T, first, 'hook');
+    // The board was created an hour before the period that ended before `first`: that one is
+    // checked, and the one before it is older than the board, so the walk stops.
+    expect(young.cronPrevCalls).toEqual([[config.season.test_reset_cron, first - 1], [config.season.test_reset_cron, first - 604800 - 1]]);
+  });
+
+  it('the startup check still catches up earlier periods when the latest one fails', () => {
+    const { nk, key } = failedSeason();
+    const next = nk.endPeriod();
+    const realRead = nk.storageRead.bind(nk);
+    nk.storageRead = (reqs: nkruntime.StorageReadRequest[]) => {
+      if (reqs.some((r) => r.key === W + ':' + next)) throw new Error('db hiccup');
+      return realRead(reqs);
+    };
+    const logger = makeLogger();
+    settleOnStartup(nk.asNk(), logger, {});
+    expect(logger.lines).toContain('startup season check ' + W + ' failed: db hiccup (run season_settle to retry)');
+    expect(results(nk, key)!.value.source).toBe('startup');
+  });
+
+  it('the startup check skips the catch-up when the board cannot be read', () => {
+    const nk = setup();
+    nk.endPeriod();
+    for (const lookup of [() => [], () => { throw new Error('db down'); }]) {
+      nk.leaderboardsGetId = lookup as never;
+      nk.cronPrevCalls = [];
+      settleOnStartup(nk.asNk(), makeLogger(), {});
+      expect(nk.cronPrevCalls).toEqual([]);
+    }
+  });
+
+  it('logs the exact season_settle call when a catch-up still fails, and keeps going', () => {
+    const { nk, key, ended } = failedSeason();
+    nk.storageWriteError = new Error('db down');
+    const next = nk.endPeriod();
+    const logger = makeLogger();
+    settleEarlier(nk.asNk(), logger, config, W, next, 'hook');
+    expect(logger.lines).toContain('season ' + key + ' still unsettled: db down (run season_settle with {"leaderboard_id":"' + W + '","expiry":' + ended + '})');
+    expect(nk.cronPrevCalls.length).toBeGreaterThan(1);
+  });
+
+  it('never throws: a missing board, a failing lookup, a failing or stuck cron', () => {
+    const nk = setup();
+    const ended = nk.endPeriod();
+    const logger = makeLogger();
+    expect(() => settleEarlier(nk.asNk(), logger, config, 'missing', ended, 'hook')).not.toThrow();
+    nk.cronPrevError = new Error('bad cron');
+    settleEarlier(nk.asNk(), logger, config, W, ended, 'hook');
+    expect(logger.lines).toContain('season ' + W + ' catch-up skipped: bad cron');
+    nk.cronPrevError = null;
+    let asked = 0;
+    nk.cronPrev = () => {
+      asked++;
+      return ended; // not earlier: must not loop
+    };
+    nk.calls = [];
+    settleEarlier(nk.asNk(), logger, config, W, ended, 'hook');
+    expect(asked).toBe(1);
+    expect(nk.calls).toEqual([]);
+    nk.leaderboardsGetId = () => {
+      throw new Error('db down');
+    };
+    settleEarlier(nk.asNk(), logger, config, W, ended, 'hook');
+    expect(logger.lines).toContain('season ' + W + ' catch-up skipped: db down');
   });
 });

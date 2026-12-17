@@ -151,7 +151,8 @@ Pays one pending reward into the caller's Nakama wallet. It pays exactly once: t
 - `3 reward_id must look like <season_id>:<end_time>`
 - `5 reward not found`: no such reward for this caller. Players can't see or claim each other's rewards.
 - `6 reward already claimed`: it was paid before. If you retried after a network failure, treat this as success and refresh.
-- `13 reward is invalid`: the stored reward is damaged; the Nakama log has details.
+- `13 reward is invalid`: the stored reward doesn't match what the server recorded for that season (the player's score in it, the amount that score earned, the currency), or is damaged. It isn't paid; the Nakama log says why.
+- `14 season is still being settled, try again shortly`: the reward exists but the season's settlement hasn't finished. Settlement normally takes seconds; if it failed, claims retry it (at most once a minute per season, from five minutes after the season ended), as do the next resets and the startup check. Retry the claim later; the Nakama log says what failed.
 
 ### season_settle
 
@@ -172,7 +173,7 @@ Gives out a season's rewards. You normally don't need it: the module settles eac
 | `status` | Meaning |
 | --- | --- |
 | `settled` | Rewards were created and notifications sent by this call. |
-| `already_settled` | Done before; `source` says by what (`hook`, `startup` or `rpc`). |
+| `already_settled` | Done before; `source` says by what (`hook`, `startup`, `rpc`, or `claim` for a settlement a claim finished after an earlier run failed). |
 | `empty` | Nobody scored in that period. |
 | `skipped` | The leaderboard has no ended period yet; `expiry` is `null`. |
 
@@ -281,10 +282,13 @@ Useful if you inspect data in the Nakama console, or to avoid clashing with your
 | Leaderboard | `season.leaderboard_id` (`gold_season_v1`) | The weekly season. `season.test_leaderboard_id` too in dev mode. |
 | Storage (player, server-only write) | `season_rewards` | Unclaimed rewards, one per season. |
 | Storage (player, server-only write) | `season_claims` | Claim records, kept so a reward pays once. |
-| Storage (system user) | `season_results` | Snapshot of each settled season's top 100. |
+| Storage (system user) | `season_results` | Snapshot of each settled season: its top 100, and the amount each score earned, which claims are checked against. |
+| Storage (system user) | `season_retry` | When a claim last retried a failed settlement. |
 | Storage (player, server-only) | `season_ratelimit` | Time of the last accepted submit. |
 | Storage (player, server-only write) | `daily` | Streak state. |
 | Storage (player, server-only) | `daily_dev` | Dev day offset. Ignored outside dev mode. |
 | Wallet | `rewards.currency`, `daily.currency` (`gold`) | Credited with metadata `reason: season_reward` or `daily_reward`, visible in the wallet ledger. |
+
+"Server-only write" is enforced by hooks on Nakama's storage API: a client request that creates, changes or deletes an object in any of these collections is refused with `7 <collection> is written by the server only`, and the attempt is logged with the player's id. Nakama's object permissions alone wouldn't stop a client creating a new object. Clients can still read their own objects where the table says so.
 
 `season_rewards` holds rewards from every kit leaderboard, including the dev test season. Rewards created in dev mode stay claimable, which is one reason to give production a fresh database.
