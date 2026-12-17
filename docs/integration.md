@@ -35,7 +35,7 @@ If your Go or Lua code also registers a leaderboard reset hook, check at the fir
 
 ## 2. Add the client
 
-**Godot 4.** Install the Nakama Godot client v3.4.0 and the `season_kit` addon as the [addon README](../godot/addons/season_kit/README.md) describes. `SeasonKitClient` wraps every RPC; `SeasonKitPanel` is a ready-made season screen you can drop in or use as an example.
+**Godot 4.** Follow the [Godot guide](godot-guide.md): it installs the Nakama Godot client v3.4.0 and the `season_kit` addon, then walks through every call with GDScript. `SeasonKitClient` wraps every RPC; `SeasonKitPanel` is a ready-made season screen you can drop in or use as an example.
 
 **Any other engine** (Unity, Unreal, JavaScript, Defold…). Use your engine's Nakama client and call the RPCs by name; the [API reference](api.md) has every input, output and error. A minimal flow in pseudo-code:
 

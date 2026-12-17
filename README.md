@@ -80,6 +80,7 @@ Before real players connect:
 **Client.** Copy `addons/season_kit` into your Godot project. It's in this repo and in the `season_kit-v<version>.zip` on each [release](https://github.com/rcasazza/gold-season-kit/releases). See the [addon README](godot/addons/season_kit/README.md).
 
 **Documentation:**
+- [Godot guide](docs/godot-guide.md): a step-by-step guide for Godot games, with GDScript for logging in, submitting scores, your own season UI, daily rewards, notifications and errors.
 - [Integration guide](docs/integration.md): adding the kit to your server and game, other engines, cheating, going live, running it, troubleshooting.
 - [Configuration](docs/configuration.md): every `seasons.json` and `.env` setting.
 - [Server API reference](docs/api.md): every RPC's input, output and errors, the notification, and what the module stores.
@@ -205,6 +206,7 @@ cd ..
 node --test tools/test/*.test.js       # tests for the Node and shell tools
 node tools/check_release.js  # versions, pins, links and docs agree
 node --test tools/e2e.js     # end-to-end tests against the running stack
+GODOT=/path/to/godot NAKAMA_PORT=7350 sh tools/test_guide.sh   # runs every example in docs/godot-guide.md (dev mode, 1-2 min)
 ```
 
 The e2e runner asks the server whether dev mode is on. The season tests need the stack started with `DEV_MODE=true` and are skipped otherwise; they wait for fresh one-minute periods, so a full run takes a few minutes. The missed-reset test (T10) stops and starts the Nakama container; it runs only with `E2E_DOCKER=1`. If you changed `NAKAMA_API_PORT`, run the e2e tests with `NAKAMA_URL=http://127.0.0.1:<port>`.
