@@ -47,7 +47,7 @@ kit.session_refreshed.connect(func(s): save_session(s))   # optional
 | 14 | can't reach the server |
 | 16 | session expired, log in again (`session_expired` also fires) |
 
-**Numbers:** JSON numbers arrive as floats, so use `int()` to read them.
+**Data:** each success Dictionary is the RPC's JSON response; the [server API reference](https://github.com/rcasazza/gold-season-kit/blob/main/docs/api.md) lists every field. JSON numbers arrive as floats, so use `int()` to read them, after checking for `null`: `rank`, `me`, `starts_at`, `balance` and `streak_expires_at` can be `null`, and `int(null)` is an error.
 
 **Sessions:**
 - The client refreshes a session that is about to expire and fires `session_refreshed(session)` so you can save it.

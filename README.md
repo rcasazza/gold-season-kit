@@ -69,8 +69,8 @@ Two clones on one machine share Docker volumes, because `docker-compose.yml` nam
 ## Use it in your game
 
 **Server.**
-1. Copy `server/`, `docker-compose.yml` and `.env.example` into your project, or build the module with `cd server && npm ci && npm run build` and put `server/build/index.js` in your Nakama modules folder.
-2. Set seasons, rewards and daily amounts in `server/config/seasons.json`. They are compiled into the module, so rebuild and restart after a change.
+1. Copy `server/`, `docker-compose.yml` and `.env.example` into your project. To add the module to a Nakama server you already run, or to merge it with your own TypeScript module, see [Integration](docs/integration.md#1-add-the-server-module).
+2. Set seasons, rewards and daily amounts in `server/config/seasons.json` ([every setting](docs/configuration.md)). They are compiled into the module, so rebuild and restart after a change.
 
 Before real players connect:
 - Change every key and password in `.env`. The defaults are public.
@@ -78,6 +78,11 @@ Before real players connect:
 - Pass a changed server key or port to your client, and to the seed script (`--server-key`, `--url`).
 
 **Client.** Copy `addons/season_kit` into your Godot project. It's in this repo and in the `season_kit-v<version>.zip` on each [release](https://github.com/rcasazza/gold-season-kit/releases). See the [addon README](godot/addons/season_kit/README.md).
+
+**Documentation:**
+- [Integration guide](docs/integration.md): adding the kit to your server and game, other engines, cheating, going live, running it, troubleshooting.
+- [Configuration](docs/configuration.md): every `seasons.json` and `.env` setting.
+- [Server API reference](docs/api.md): every RPC's input, output and errors, the notification, and what the module stores.
 
 ## Run the server
 
