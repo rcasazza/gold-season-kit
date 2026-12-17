@@ -56,6 +56,10 @@ services:
       HTTP_KEY: ${NAKAMA_HTTP_KEY:-defaulthttpkey}
       CONSOLE_USERNAME: ${NAKAMA_CONSOLE_USERNAME:-admin}
       CONSOLE_PASSWORD: ${NAKAMA_CONSOLE_PASSWORD:-password}
+      # No colon: an empty key is refused below instead of becoming Nakama's public default.
+      SESSION_KEY: ${NAKAMA_SESSION_KEY-defaultencryptionkey}
+      REFRESH_KEY: ${NAKAMA_REFRESH_KEY-defaultrefreshencryptionkey}
+      CONSOLE_SIGNING_KEY: ${NAKAMA_CONSOLE_SIGNING_KEY-defaultsigningkey}
       KIT_DEV_MODE: ${DEV_MODE:-false}
     entrypoint: ["/bin/sh", "-ec"]
     command:
@@ -65,6 +69,15 @@ services:
             echo "POSTGRES_PASSWORD must be non-empty and use only letters, digits and . _ ~ -" >&2
             exit 1;;
         esac
+        if [ -z "$$SESSION_KEY" ] || [ -z "$$REFRESH_KEY" ] || [ -z "$$CONSOLE_SIGNING_KEY" ]; then
+          echo "NAKAMA_SESSION_KEY, NAKAMA_REFRESH_KEY and NAKAMA_CONSOLE_SIGNING_KEY must not be empty" >&2
+          exit 1
+        fi
+        # With one key for both, a session token would also work as a refresh token.
+        if [ "$$SESSION_KEY" = "$$REFRESH_KEY" ]; then
+          echo "NAKAMA_SESSION_KEY and NAKAMA_REFRESH_KEY must differ" >&2
+          exit 1
+        fi
         DB="postgres:$$PG_PASSWORD@postgres:5432/nakama?sslmode=disable"
         /nakama/nakama migrate up --database.address "$$DB"
         exec /nakama/nakama --config /nakama/data/local.yml \
@@ -73,6 +86,9 @@ services:
           --runtime.http_key "$$HTTP_KEY" \
           --console.username "$$CONSOLE_USERNAME" \
           --console.password "$$CONSOLE_PASSWORD" \
+          --console.signing_key "$$CONSOLE_SIGNING_KEY" \
+          --session.encryption_key "$$SESSION_KEY" \
+          --session.refresh_encryption_key "$$REFRESH_KEY" \
           --runtime.env "DEV_MODE=$$KIT_DEV_MODE"
     ports:
       - "127.0.0.1:${NAKAMA_API_PORT:-7350}:7350"

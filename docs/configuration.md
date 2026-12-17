@@ -78,7 +78,7 @@ Changing `rewards` takes effect for everyone on their next claim. If you shorten
 
 ## .env
 
-Copy `.env.example` to `.env`. The defaults are public, so **change every key and password before real players connect.**
+Copy `.env.example` to `.env`. The defaults are public, so **change every key and password before real players connect.** For the three signing keys, use long random values, each different, for example from `openssl rand -hex 32` (Git Bash on Windows includes openssl). Use only hex or letters and digits, since Compose treats `$` and ` #` in `.env` values specially. Changing a signing key logs every player and console user out once: their next request fails with code 16. With device login, as in the [Godot guide](godot-guide.md#2-log-in), the game logs the player back in and the next request works.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -87,6 +87,9 @@ Copy `.env.example` to `.env`. The defaults are public, so **change every key an
 | `NAKAMA_HTTP_KEY` | `defaulthttpkey` | The key for server-to-server calls such as `season_settle`. Never ship it in a client. |
 | `NAKAMA_CONSOLE_USERNAME` | `admin` | Nakama console login. |
 | `NAKAMA_CONSOLE_PASSWORD` | `password` | Nakama console password. |
+| `NAKAMA_SESSION_KEY` | `defaultencryptionkey` | Signs player session tokens. Anyone who knows it can log in as any player. |
+| `NAKAMA_REFRESH_KEY` | `defaultrefreshencryptionkey` | Signs refresh tokens. Must differ from `NAKAMA_SESSION_KEY`; the Docker setup won't start Nakama otherwise. |
+| `NAKAMA_CONSOLE_SIGNING_KEY` | `defaultsigningkey` | Signs Nakama console logins. |
 | `NAKAMA_API_PORT` | 7350 | Host port for the client API. |
 | `NAKAMA_CONSOLE_PORT` | 7351 | Host port for the console. |
 | `DEV_MODE` | `false` | `true` uses the per-minute test season and enables `dev_set_day_offset`. **Never in production**: any player could shift their own daily-reward date. |

@@ -21,7 +21,7 @@ The module is one JavaScript file, `server/build/index.js`, built from `server/s
 2. Copy `server/build/index.js` into your Nakama modules folder (`runtime.path`, by default `data/modules`).
 3. Point `runtime.js_entrypoint` at it, relative to that folder, for example `js_entrypoint: index.js` in your config, or `--runtime.js_entrypoint index.js`.
 4. Make sure none of your RPC ids clash with the kit's: `hello`, `season_info`, `season_submit`, `season_claim`, `season_settle`, `daily_status`, `daily_claim`, `dev_set_day_offset`.
-5. Set your server key and http key (`socket.server_key`, `runtime.http_key`) if you haven't. Dev mode is off unless you add `DEV_MODE=true` to `runtime.env`; leave it off in production.
+5. Set your server key, http key and signing keys (`socket.server_key`, `runtime.http_key`, `session.encryption_key`, `session.refresh_encryption_key`, `console.signing_key`) if you haven't. Dev mode is off unless you add `DEV_MODE=true` to `runtime.env`; leave it off in production.
 6. Set `session.refresh_token_expiry_sec` longer than `session.token_expiry_sec`. Nakama's default refresh lifetime is 1 hour, so if your sessions last longer than that they can never be refreshed, and players are logged out when they expire. This repo uses 2 hours and 7 days ([`local.yml`](../server/local.yml)).
 7. Restart Nakama and look for `gold-season-kit 0.1.1 loaded` in the log.
 
@@ -79,7 +79,7 @@ Rewards go into the player's Nakama wallet. Read the balance with your client's 
 
 Before real players connect:
 
-1. Change every key and password: server key, http key, console login, database password. The defaults are public. With this repo's Docker setup they are in `.env`; on your own Nakama, in its config.
+1. Change every key and password: server key, http key, console login, database password, and the three signing keys (`session.encryption_key`, `session.refresh_encryption_key`, `console.signing_key`). The defaults are public, and anyone who knows the session signing keys can log in as any player. With this repo's Docker setup they are all in `.env`; on your own Nakama, in its config. Nakama logs `insecure default parameter value` at startup for each one left unchanged: check that there are none. The Docker setup passes keys to Nakama as command-line arguments, which other users on the same host can see with `ps`, so run it on a host only you control.
 2. Keep `DEV_MODE=false`. Check that `hello` returns `"dev_mode": false`.
 3. Start production on a fresh database. A database that ran in dev mode keeps test-season rewards (still claimable), shifted daily-reward dates that can block claims, and the `gold_season_test_v1` leaderboard.
 4. Put a TLS reverse proxy (Caddy, nginx, a cloud load balancer) in front of port 7350 and connect clients over `https`. Keep the console port (7351) private.

@@ -238,6 +238,29 @@ function checkSessions(yml) {
   return errors;
 }
 
+// Every variable docker-compose.yml reads must be in .env.example and in the .env table of
+// docs/configuration.md, so no setting (least of all a key) is left at a hidden default.
+function checkEnv(compose, envExample, configDoc) {
+  if (compose === undefined || envExample === undefined || configDoc === undefined) {
+    return ['docker-compose.yml, .env.example or docs/configuration.md is missing'];
+  }
+  // ${VAR}, not $${...} (an escaped $ for the container's shell).
+  const used = [...new Set([...compose.matchAll(/(?<!\$)\$\{([A-Z][A-Z0-9_]*)/g)].map((m) => m[1]))];
+  const listed = new Set([...envExample.matchAll(/^([A-Z][A-Z0-9_]*)=/gm)].map((m) => m[1]));
+  const envSection = section(configDoc, '.env');
+  if (envSection === null || envSection === undefined) return ['docs/configuration.md has no ".env" section'];
+  const documented = new Set([...envSection.matchAll(/^\|\s*`([A-Z][A-Z0-9_]*)`/gm)].map((m) => m[1]));
+  const errors = [];
+  for (const v of used) {
+    if (!listed.has(v)) errors.push(`docker-compose.yml reads ${v}, but .env.example doesn't set it`);
+    if (!documented.has(v)) errors.push(`docker-compose.yml reads ${v}, but docs/configuration.md doesn't list it under .env`);
+  }
+  for (const v of listed) {
+    if (!documented.has(v)) errors.push(`.env.example sets ${v}, but docs/configuration.md doesn't list it under .env`);
+  }
+  return errors;
+}
+
 // On a tag build the tag must be v<version>.
 function checkTag(env, version) {
   if (env.GITHUB_REF_TYPE !== 'tag') return [];
@@ -297,7 +320,7 @@ function listFiles(root) {
 function run(root, env = process.env) {
   const read = (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return undefined; } };
   const names = ['server/package.json', 'server/src/version.ts', `${ADDON}/plugin.cfg`, `${ADDON_COPY}/plugin.cfg`,
-    'CHANGELOG.md', 'docker-compose.yml', 'tools/fetch_godot_deps.sh', 'README.md', 'LICENSE', '.gitattributes', `${ADDON}/README.md`, `${ADDON}/LICENSE`, 'NOTICE', `${ADDON}/NOTICE`, 'server/local.yml'];
+    'CHANGELOG.md', 'docker-compose.yml', 'tools/fetch_godot_deps.sh', 'README.md', 'LICENSE', '.gitattributes', `${ADDON}/README.md`, `${ADDON}/LICENSE`, 'NOTICE', `${ADDON}/NOTICE`, 'server/local.yml', '.env.example', 'docs/configuration.md'];
   const files = Object.fromEntries(names.map((n) => [n, read(n)]));
   const all = listFiles(root);
   // Fetched third-party addons are not ours to check.
@@ -319,6 +342,7 @@ function run(root, env = process.env) {
     ['wip', checkWip({ 'README.md': files['README.md'], [`${ADDON}/README.md`]: files[`${ADDON}/README.md`] })],
     ['line endings', checkAttributes(files['.gitattributes'])],
     ['sessions', checkSessions(files['server/local.yml'])],
+    ['env', checkEnv(files['docker-compose.yml'], files['.env.example'], files['docs/configuration.md'])],
     // The Asset Library loads the icon from GitHub, so it must be in the repository, not only on disk.
     ['icon', all.includes('docs/icon.png') ? checkIcon(fs.readFileSync(path.join(root, 'docs/icon.png'))) : ['docs/icon.png is missing']],
     // The Asset Store listing uploads this thumbnail; like the icon, it must not be gitignored.
@@ -341,4 +365,4 @@ function main(argv = process.argv.slice(2), log = console.log) {
 
 if (require.main === module) process.exitCode = main();
 
-module.exports = { section, slug, anchors, checkVersions, checkPins, checkLinks, checkLimits, checkLicense, checkNotice, checkIcon, checkThumbnail, checkWip, checkAttributes, checkSessions, checkTag, checkAddonCopy, readTree, listFiles, run, main };
+module.exports = { section, slug, anchors, checkVersions, checkPins, checkLinks, checkLimits, checkLicense, checkNotice, checkIcon, checkThumbnail, checkWip, checkAttributes, checkSessions, checkEnv, checkTag, checkAddonCopy, readTree, listFiles, run, main };

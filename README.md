@@ -73,7 +73,7 @@ Two clones on one machine share Docker volumes, because `docker-compose.yml` nam
 2. Set seasons, rewards and daily amounts in `server/config/seasons.json` ([every setting](docs/configuration.md)). They are compiled into the module, so rebuild and restart after a change.
 
 Before real players connect:
-- Change every key and password in `.env`. The defaults are public.
+- Change every key and password in `.env`, including the three signing keys. The defaults are public, and the signing keys let anyone who knows them log in as any player.
 - Keep `DEV_MODE=false`.
 - Pass a changed server key or port to your client, and to the seed script (`--server-key`, `--url`).
 

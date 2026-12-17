@@ -37,6 +37,10 @@ See [the addon](godot/addons/season_kit/README.md) and [limits](#known-limits).
 
 const ADDON_README = '# addon\n\n[repo](https://github.com/rcasazza/gold-season-kit)\n';
 
+const ENV_EXAMPLE = '# keys\nNAKAMA_SESSION_KEY=defaultencryptionkey\nNAKAMA_API_PORT=7350\n';
+const CONFIG_DOC = '# Configuration\n\n## .env\n\n| Variable | Default | Meaning |\n| --- | --- | --- |\n| `NAKAMA_SESSION_KEY` | x | Signs sessions. |\n| `NAKAMA_API_PORT` | 7350 | Port. |\n\n## Other\n\n| `HIDDEN` | x | Not in the .env section. |\n';
+const COMPOSE_ENV = 'services:\n  nakama:\n    environment:\n      SESSION_KEY: ${NAKAMA_SESSION_KEY:-defaultencryptionkey}\n    ports:\n      - "127.0.0.1:${NAKAMA_API_PORT:-7350}:7350"\n';
+
 function goodFiles() {
   return {
     'server/package.json': '{ "version": "0.1.0", "dependencies": { "nakama-runtime": "github:heroiclabs/nakama-common#v1.50.0" } }',
@@ -55,6 +59,8 @@ function goodFiles() {
     'demo/gold_rush_lite/addons/season_kit/NOTICE': 'gold-season-kit\n',
     '.gitattributes': '* text=auto eol=lf\n',
     'server/local.yml': 'session:\n  token_expiry_sec: 7200\n  refresh_token_expiry_sec: 604800\n',
+    '.env.example': ENV_EXAMPLE,
+    'docs/configuration.md': CONFIG_DOC,
   };
 }
 
@@ -433,4 +439,50 @@ test('sessions: comments at column 0, blank lines and CRLF inside the section ar
 test('sessions: a session key nested under another section does not count', () => {
   const yml = 'console:\n  session:\n    token_expiry_sec: 7200\n    refresh_token_expiry_sec: 604800\n';
   assert.deepEqual(c.checkSessions(yml), ['server/local.yml has no session section']);
+});
+
+// --- env ---
+
+test('env: the real repo passes, and every compose variable listed and documented passes', () => {
+  const read = (f) => fs.readFileSync(path.join(REPO, f), 'utf8');
+  assert.deepEqual(c.checkEnv(read('docker-compose.yml'), read('.env.example'), read('docs/configuration.md')), []);
+  assert.deepEqual(c.checkEnv(COMPOSE_ENV, ENV_EXAMPLE, CONFIG_DOC), []);
+});
+
+test('env: the real compose file passes the signing keys to Nakama', () => {
+  const compose = fs.readFileSync(path.join(REPO, 'docker-compose.yml'), 'utf8');
+  for (const [v, flag] of [['NAKAMA_SESSION_KEY', 'session.encryption_key'], ['NAKAMA_REFRESH_KEY', 'session.refresh_encryption_key'], ['NAKAMA_CONSOLE_SIGNING_KEY', 'console.signing_key']]) {
+    assert.match(compose, new RegExp('\\$\\{' + v + '-'), v); // no colon, so an empty key isn't replaced by the default
+    assert.match(compose, new RegExp('--' + flag.replace('.', '\\.') + ' '), flag);
+  }
+});
+
+test('env: a compose variable missing from .env.example or the docs fails', () => {
+  const compose = COMPOSE_ENV + '      X: ${NAKAMA_REFRESH_KEY:-r}\n';
+  assert.deepEqual(c.checkEnv(compose, ENV_EXAMPLE, CONFIG_DOC), [
+    "docker-compose.yml reads NAKAMA_REFRESH_KEY, but .env.example doesn't set it",
+    "docker-compose.yml reads NAKAMA_REFRESH_KEY, but docs/configuration.md doesn't list it under .env",
+  ]);
+});
+
+test('env: a .env.example setting missing from the docs fails; one documented outside the .env section does not count', () => {
+  assert.deepEqual(c.checkEnv(COMPOSE_ENV, ENV_EXAMPLE + 'HIDDEN=1\n', CONFIG_DOC), [".env.example sets HIDDEN, but docs/configuration.md doesn't list it under .env"]);
+});
+
+test('env: commented-out settings and $$ shell variables are ignored', () => {
+  const compose = COMPOSE_ENV + '    command: echo "$$SESSION_KEY"\n';
+  assert.deepEqual(c.checkEnv(compose, ENV_EXAMPLE + '# OLD_KEY=1\n', CONFIG_DOC), []);
+});
+
+test('env: missing files are reported, not thrown', () => {
+  assert.deepEqual(c.checkEnv(undefined, ENV_EXAMPLE, CONFIG_DOC), ['docker-compose.yml, .env.example or docs/configuration.md is missing']);
+  assert.deepEqual(errorsOf(fakeRepo({ '.env.example': null })), ['docker-compose.yml, .env.example or docs/configuration.md is missing']);
+});
+
+test('env: a configuration.md without a .env section is reported, not thrown', () => {
+  assert.deepEqual(c.checkEnv(COMPOSE_ENV, ENV_EXAMPLE, '# Configuration\n\n## Other\n'), ['docs/configuration.md has no ".env" section']);
+});
+
+test('env: an escaped $${X} for the container shell is not a compose variable', () => {
+  assert.deepEqual(c.checkEnv(COMPOSE_ENV + '    command: echo "$${HOME}"\n', ENV_EXAMPLE, CONFIG_DOC), []);
 });

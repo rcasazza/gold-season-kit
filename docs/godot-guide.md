@@ -395,7 +395,7 @@ The [server API reference](api.md) lists every field and error, and the [addon R
 
 ## Before you ship
 
-- Change every key and password in the server's `.env`, and put the new server key, host and `https` in `backend.gd`.
+- Change every key and password in the server's `.env`, including the three signing keys, and put the new server key, host and `https` in `backend.gd`.
 - Keep `DEV_MODE=false` on the server.
 - Consider linking a real login, so players keep their progress on a new device.
 - Read [Going live](integration.md#going-live) and the [known limits](../README.md#known-limits).
