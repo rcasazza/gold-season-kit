@@ -175,6 +175,18 @@ function checkIcon(buf) {
   return [];
 }
 
+// Godot Asset Store thumbnail: PNG, exactly 16:9, at least 640 wide.
+function checkThumbnail(buf) {
+  if (!buf) return ['docs/thumbnail.png is missing'];
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (buf.length < 24 || !buf.subarray(0, 8).equals(sig) || buf.toString('ascii', 12, 16) !== 'IHDR') return ['docs/thumbnail.png is not a PNG'];
+  const w = buf.readUInt32BE(16);
+  const h = buf.readUInt32BE(20);
+  if (w * 9 !== h * 16) return [`docs/thumbnail.png must be 16:9 (is ${w}x${h})`];
+  if (w < 640) return [`docs/thumbnail.png must be at least 640x360 (is ${w}x${h})`];
+  return [];
+}
+
 const WIP_PHRASES = [/work in progress/i, /\bmilestone \d/i, /comes next/i, /\bTODO\b/, /not yet verified/i];
 
 // readmes: { file: text }
@@ -283,6 +295,8 @@ function run(root, env = process.env) {
     ['line endings', checkAttributes(files['.gitattributes'])],
     // The Asset Library loads the icon from GitHub, so it must be in the repository, not only on disk.
     ['icon', all.includes('docs/icon.png') ? checkIcon(fs.readFileSync(path.join(root, 'docs/icon.png'))) : ['docs/icon.png is missing']],
+    // The Asset Store listing uploads this thumbnail; like the icon, it must not be gitignored.
+    ['thumbnail', all.includes('docs/thumbnail.png') ? checkThumbnail(fs.readFileSync(path.join(root, 'docs/thumbnail.png'))) : ['docs/thumbnail.png is missing']],
     ['tag', checkTag(env, ((files['server/package.json'] || '').match(/"version"\s*:\s*"([^"]+)"/) || [])[1])],
     ['addon copy', checkAddonCopy(readTree(path.join(root, ADDON)), readTree(path.join(root, ADDON_COPY)))],
   ];
@@ -301,4 +315,4 @@ function main(argv = process.argv.slice(2), log = console.log) {
 
 if (require.main === module) process.exitCode = main();
 
-module.exports = { section, slug, anchors, checkVersions, checkPins, checkLinks, checkLimits, checkLicense, checkNotice, checkIcon, checkWip, checkAttributes, checkTag, checkAddonCopy, readTree, listFiles, run, main };
+module.exports = { section, slug, anchors, checkVersions, checkPins, checkLinks, checkLimits, checkLicense, checkNotice, checkIcon, checkThumbnail, checkWip, checkAttributes, checkTag, checkAddonCopy, readTree, listFiles, run, main };

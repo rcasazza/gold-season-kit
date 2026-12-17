@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added usage docs: [API reference](docs/api.md), [configuration](docs/configuration.md) and [integration guide](docs/integration.md).
+- Added a 16:9 thumbnail for the Godot Asset Store (`docs/thumbnail.png`, drawn by `tools/assets/make_thumbnail.py`).
+
 ## 0.1.1 - 2026-12-16
 
 **Packaging**

@@ -69,7 +69,7 @@ function png(w, h) {
 
 function fakeRepo(overrides = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'check-release-'));
-  const files = { ...goodFiles(), 'docs/demo.gif': 'GIF', 'docs/icon.png': png(256, 256), 'godot/addons/season_kit/README.md': ADDON_README, 'demo/gold_rush_lite/addons/season_kit/README.md': ADDON_README, ...overrides };
+  const files = { ...goodFiles(), 'docs/demo.gif': 'GIF', 'docs/icon.png': png(256, 256), 'docs/thumbnail.png': png(1280, 720), 'godot/addons/season_kit/README.md': ADDON_README, 'demo/gold_rush_lite/addons/season_kit/README.md': ADDON_README, ...overrides };
   for (const [f, text] of Object.entries(files)) {
     if (text === null) continue;
     fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
@@ -367,4 +367,21 @@ test('addon copy: a missing copy folder is reported in a full run', () => {
   const errors = errorsOf(root);
   assert.ok(errors.some((e) => /season_client\.gd is missing/.test(e)), errors.join('\n'));
   assert.deepEqual(c.readTree(path.join(root, 'nope')), {});
+});
+
+test('thumbnail: a 16:9 PNG of 640px or more passes; others fail', () => {
+  assert.deepEqual(c.checkThumbnail(png(1280, 720)), []);
+  assert.deepEqual(c.checkThumbnail(png(640, 360)), []);
+  assert.deepEqual(c.checkThumbnail(png(1920, 1080)), []);
+  assert.deepEqual(c.checkThumbnail(png(1280, 721)), ['docs/thumbnail.png must be 16:9 (is 1280x721)']);
+  assert.deepEqual(c.checkThumbnail(png(256, 256)), ['docs/thumbnail.png must be 16:9 (is 256x256)']);
+  assert.deepEqual(c.checkThumbnail(png(320, 180)), ['docs/thumbnail.png must be at least 640x360 (is 320x180)']);
+  assert.deepEqual(c.checkThumbnail(Buffer.from('GIF89a not a png at all......')), ['docs/thumbnail.png is not a PNG']);
+  assert.deepEqual(c.checkThumbnail(Buffer.alloc(4)), ['docs/thumbnail.png is not a PNG']);
+  assert.deepEqual(c.checkThumbnail(undefined), ['docs/thumbnail.png is missing']);
+  assert.deepEqual(errorsOf(fakeRepo({ 'docs/thumbnail.png': null })), ['docs/thumbnail.png is missing']);
+  assert.deepEqual(errorsOf(fakeRepo({ 'docs/thumbnail.png': png(1280, 1280) })), ['docs/thumbnail.png must be 16:9 (is 1280x1280)']);
+  const ignored = fakeRepo({ '.gitignore': 'docs/thumbnail.png\n' });
+  spawnSync('git', ['init', '-q'], { cwd: ignored });
+  assert.deepEqual(errorsOf(ignored), ['docs/thumbnail.png is missing'], 'an ignored thumbnail is not in the repository');
 });
