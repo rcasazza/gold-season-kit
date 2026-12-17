@@ -6,4 +6,7 @@ runtime:
   # Resolved relative to runtime.path (default /nakama/data/modules).
   js_entrypoint: build/index.js
 session:
+  # A session token lasts 2 hours; clients refresh it with the refresh token, which must
+  # outlive it (Nakama's default refresh lifetime is 1 hour, shorter than this token).
   token_expiry_sec: 7200
+  refresh_token_expiry_sec: 604800 # 7 days

@@ -22,7 +22,8 @@ The module is one JavaScript file, `server/build/index.js`, built from `server/s
 3. Point `runtime.js_entrypoint` at it, relative to that folder, for example `js_entrypoint: index.js` in your config, or `--runtime.js_entrypoint index.js`.
 4. Make sure none of your RPC ids clash with the kit's: `hello`, `season_info`, `season_submit`, `season_claim`, `season_settle`, `daily_status`, `daily_claim`, `dev_set_day_offset`.
 5. Set your server key and http key (`socket.server_key`, `runtime.http_key`) if you haven't. Dev mode is off unless you add `DEV_MODE=true` to `runtime.env`; leave it off in production.
-6. Restart Nakama and look for `gold-season-kit 0.1.1 loaded` in the log.
+6. Set `session.refresh_token_expiry_sec` longer than `session.token_expiry_sec`. Nakama's default refresh lifetime is 1 hour, so if your sessions last longer than that they can never be refreshed, and players are logged out when they expire. This repo uses 2 hours and 7 days ([`local.yml`](../server/local.yml)).
+7. Restart Nakama and look for `gold-season-kit 0.1.1 loaded` in the log.
 
 If your Go or Lua code also registers a leaderboard reset hook, check at the first reset that the log shows `season … settled by hook`. If it doesn't, run `season_settle` from a scheduled job after each reset (see [Running it](#running-it)).
 
@@ -31,7 +32,7 @@ If your Go or Lua code also registers a leaderboard reset hook, check at the fir
 2. Add the kit's lines from [`main.ts`](../server/src/main.ts) to your own `InitModule`: `ensureLeaderboards(...)`, every `initializer.registerRpc(...)`, `initializer.registerLeaderboardReset(onLeaderboardReset)`, and `settleOnStartup(...)`. Keep each `registerRpc` a direct statement in `InitModule`'s body: Nakama finds handlers by reading that function's source, and registration inside an `if`, a loop or a helper fails at startup.
 3. If you already register a leaderboard reset function, don't register a second one: call `onLeaderboardReset(ctx, logger, nk, leaderboard, reset)` from yours. It ignores leaderboards that aren't the kit's.
 4. Run the kit's tests in its own folder (`npm test`) before and after you change kit files.
-5. Keys and dev mode come from your own Nakama config, as in path B.
+5. Keys, session lifetimes and dev mode come from your own Nakama config, as in path B (steps 5 and 6).
 
 ## 2. Add the client
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: sessions could not be refreshed. `server/local.yml` set sessions to 2 hours but left refresh tokens at Nakama's default of 1 hour, so players were logged out after 2 hours. Refresh tokens now last 7 days, and the release check requires them to outlive the session.
 - Added usage docs: [API reference](docs/api.md), [configuration](docs/configuration.md) and [integration guide](docs/integration.md).
 - Added a [Godot guide](docs/godot-guide.md): a step-by-step walkthrough with GDScript examples, all run against a real server by `tools/test_guide.sh`.
 - Added a 16:9 thumbnail for the Godot Asset Store (`docs/thumbnail.png`, drawn by `tools/assets/make_thumbnail.py`).

@@ -54,6 +54,7 @@ function goodFiles() {
     'godot/addons/season_kit/NOTICE': 'gold-season-kit\n',
     'demo/gold_rush_lite/addons/season_kit/NOTICE': 'gold-season-kit\n',
     '.gitattributes': '* text=auto eol=lf\n',
+    'server/local.yml': 'session:\n  token_expiry_sec: 7200\n  refresh_token_expiry_sec: 604800\n',
   };
 }
 
@@ -384,4 +385,52 @@ test('thumbnail: a 16:9 PNG of 640px or more passes; others fail', () => {
   const ignored = fakeRepo({ '.gitignore': 'docs/thumbnail.png\n' });
   spawnSync('git', ['init', '-q'], { cwd: ignored });
   assert.deepEqual(errorsOf(ignored), ['docs/thumbnail.png is missing'], 'an ignored thumbnail is not in the repository');
+});
+
+// --- sessions ---
+
+test('sessions: the real local.yml passes and a refresh lifetime longer than the session passes', () => {
+  assert.deepEqual(c.checkSessions(fs.readFileSync(path.join(REPO, 'server/local.yml'), 'utf8')), []);
+  assert.deepEqual(c.checkSessions('logger:\n  level: INFO\nsession:  # lifetimes\n  # a comment\n  token_expiry_sec: 60\n  refresh_token_expiry_sec: 61 # just longer\nruntime:\n  x: 1\n'), []);
+});
+
+test('sessions: a refresh token that expires first, or at the same time, fails', () => {
+  assert.match(c.checkSessions('session:\n  token_expiry_sec: 7200\n  refresh_token_expiry_sec: 3600\n')[0], /refresh_token_expiry_sec \(3600\) must be longer than session.token_expiry_sec \(7200\)/);
+  assert.equal(c.checkSessions('session:\n  token_expiry_sec: 7200\n  refresh_token_expiry_sec: 7200\n').length, 1);
+});
+
+test("sessions: missing values fail, since Nakama's defaults would apply", () => {
+  assert.deepEqual(c.checkSessions('session:\n  token_expiry_sec: 7200\n'), ["server/local.yml doesn't set session.refresh_token_expiry_sec"]);
+  assert.deepEqual(c.checkSessions('session:\n  refresh_token_expiry_sec: 7200\n'), ["server/local.yml doesn't set session.token_expiry_sec"]);
+  assert.deepEqual(c.checkSessions('logger:\n  level: INFO\n'), ['server/local.yml has no session section']);
+  assert.deepEqual(c.checkSessions(undefined), ['server/local.yml is missing']);
+});
+
+test('sessions: keys outside the session section do not count', () => {
+  const yml = 'session:\n  token_expiry_sec: 7200\nconsole:\n  refresh_token_expiry_sec: 604800\n';
+  assert.deepEqual(c.checkSessions(yml), ["server/local.yml doesn't set session.refresh_token_expiry_sec"]);
+});
+
+test('sessions: values that are not positive whole numbers fail', () => {
+  for (const bad of ['0', '-5', '1.5', '1e6', '"7200"', '7200s']) {
+    const errs = c.checkSessions(`session:\n  token_expiry_sec: ${bad}\n  refresh_token_expiry_sec: 604800\n`);
+    assert.equal(errs.length, 1, bad);
+    assert.match(errs[0], /positive whole number/, bad);
+  }
+});
+
+test('sessions: a repo with a bad local.yml fails the whole run', () => {
+  const errs = errorsOf(fakeRepo({ 'server/local.yml': 'session:\n  token_expiry_sec: 7200\n' }));
+  assert.deepEqual(errs, ["server/local.yml doesn't set session.refresh_token_expiry_sec"]);
+  assert.deepEqual(errorsOf(fakeRepo({ 'server/local.yml': null })), ['server/local.yml is missing']);
+});
+
+test('sessions: comments at column 0, blank lines and CRLF inside the section are fine', () => {
+  assert.deepEqual(c.checkSessions('session:\n# old: token_expiry_sec: 60\n\n  token_expiry_sec: 7200\n  refresh_token_expiry_sec: 604800\n'), []);
+  assert.deepEqual(c.checkSessions('session:\r\n  token_expiry_sec: 7200\r\n  refresh_token_expiry_sec: 604800\r\n'), []);
+});
+
+test('sessions: a session key nested under another section does not count', () => {
+  const yml = 'console:\n  session:\n    token_expiry_sec: 7200\n    refresh_token_expiry_sec: 604800\n';
+  assert.deepEqual(c.checkSessions(yml), ['server/local.yml has no session section']);
 });

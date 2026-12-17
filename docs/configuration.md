@@ -94,4 +94,4 @@ Copy `.env.example` to `.env`. The defaults are public, so **change every key an
 
 Both ports listen on `127.0.0.1` only. To serve players over the internet, put a TLS reverse proxy in front of port 7350 and keep the console (7351) private; see [Integration: going live](integration.md#going-live).
 
-Other Nakama settings (log level, session lifetime) are in [`server/local.yml`](../server/local.yml). Sessions last 2 hours there; the Godot addon refreshes them automatically.
+Other Nakama settings (log level, session lifetime) are in [`server/local.yml`](../server/local.yml). A session lasts 2 hours and can be refreshed for 7 days (`session.token_expiry_sec` and `session.refresh_token_expiry_sec`); the Godot client and addon refresh it automatically. Keep the refresh lifetime longer than the session, or sessions can't be refreshed and players must log in again when they expire. The release check enforces this.

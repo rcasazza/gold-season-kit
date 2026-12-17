@@ -213,6 +213,31 @@ function checkAttributes(text) {
   return eol === 'lf' ? [] : ['.gitattributes must set eol=lf for *.sh (or *)'];
 }
 
+// Nakama's session settings in server/local.yml: a refresh token that expires before the
+// session token makes sessions impossible to refresh, so players are logged out at expiry.
+function checkSessions(yml) {
+  if (yml === undefined) return ['server/local.yml is missing'];
+  const lines = yml.split(/\r?\n/);
+  const start = lines.findIndex((l) => /^session:\s*(#.*)?$/.test(l));
+  if (start < 0) return ['server/local.yml has no session section'];
+  const values = {};
+  for (const l of lines.slice(start + 1)) {
+    if (/^\s*(#|$)/.test(l)) continue; // comments and blank lines, at any indent
+    if (/^\S/.test(l)) break; // the next top-level key ends the section
+    const m = /^\s+(token_expiry_sec|refresh_token_expiry_sec):\s*([^\s#]+)/.exec(l);
+    if (m) values[m[1]] = m[2];
+  }
+  const errors = [];
+  for (const key of ['token_expiry_sec', 'refresh_token_expiry_sec']) {
+    if (values[key] === undefined) errors.push(`server/local.yml doesn't set session.${key}`);
+    else if (!/^[1-9]\d*$/.test(values[key])) errors.push(`server/local.yml session.${key} must be a positive whole number of seconds, not ${values[key]}`);
+  }
+  if (errors.length === 0 && Number(values.refresh_token_expiry_sec) <= Number(values.token_expiry_sec)) {
+    errors.push(`server/local.yml session.refresh_token_expiry_sec (${values.refresh_token_expiry_sec}) must be longer than session.token_expiry_sec (${values.token_expiry_sec})`);
+  }
+  return errors;
+}
+
 // On a tag build the tag must be v<version>.
 function checkTag(env, version) {
   if (env.GITHUB_REF_TYPE !== 'tag') return [];
@@ -272,7 +297,7 @@ function listFiles(root) {
 function run(root, env = process.env) {
   const read = (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return undefined; } };
   const names = ['server/package.json', 'server/src/version.ts', `${ADDON}/plugin.cfg`, `${ADDON_COPY}/plugin.cfg`,
-    'CHANGELOG.md', 'docker-compose.yml', 'tools/fetch_godot_deps.sh', 'README.md', 'LICENSE', '.gitattributes', `${ADDON}/README.md`, `${ADDON}/LICENSE`, 'NOTICE', `${ADDON}/NOTICE`];
+    'CHANGELOG.md', 'docker-compose.yml', 'tools/fetch_godot_deps.sh', 'README.md', 'LICENSE', '.gitattributes', `${ADDON}/README.md`, `${ADDON}/LICENSE`, 'NOTICE', `${ADDON}/NOTICE`, 'server/local.yml'];
   const files = Object.fromEntries(names.map((n) => [n, read(n)]));
   const all = listFiles(root);
   // Fetched third-party addons are not ours to check.
@@ -293,6 +318,7 @@ function run(root, env = process.env) {
     ['license', checkLicense(files['LICENSE'], files[`${ADDON}/LICENSE`]).concat(checkNotice(files['NOTICE'], files[`${ADDON}/NOTICE`]))],
     ['wip', checkWip({ 'README.md': files['README.md'], [`${ADDON}/README.md`]: files[`${ADDON}/README.md`] })],
     ['line endings', checkAttributes(files['.gitattributes'])],
+    ['sessions', checkSessions(files['server/local.yml'])],
     // The Asset Library loads the icon from GitHub, so it must be in the repository, not only on disk.
     ['icon', all.includes('docs/icon.png') ? checkIcon(fs.readFileSync(path.join(root, 'docs/icon.png'))) : ['docs/icon.png is missing']],
     // The Asset Store listing uploads this thumbnail; like the icon, it must not be gitignored.
@@ -315,4 +341,4 @@ function main(argv = process.argv.slice(2), log = console.log) {
 
 if (require.main === module) process.exitCode = main();
 
-module.exports = { section, slug, anchors, checkVersions, checkPins, checkLinks, checkLimits, checkLicense, checkNotice, checkIcon, checkThumbnail, checkWip, checkAttributes, checkTag, checkAddonCopy, readTree, listFiles, run, main };
+module.exports = { section, slug, anchors, checkVersions, checkPins, checkLinks, checkLimits, checkLicense, checkNotice, checkIcon, checkThumbnail, checkWip, checkAttributes, checkSessions, checkTag, checkAddonCopy, readTree, listFiles, run, main };

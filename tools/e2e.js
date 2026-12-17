@@ -108,6 +108,44 @@ test('device auth creates an account and returns a session token', async () => {
   assert.equal(auth.json.created, true);
 });
 
+// Seconds a Nakama JWT is valid for, from its exp and iat claims.
+function lifetime(jwt) {
+  const claims = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8'));
+  return claims.exp - claims.iat;
+}
+
+// The lifetimes server/local.yml sets, read from its top-level session section only.
+function configuredLifetimes() {
+  const yml = require('node:fs').readFileSync(path.join(__dirname, '..', 'server', 'local.yml'), 'utf8');
+  const section = (/^session:[^\n]*\n((?:[ \t#][^\n]*\n|\r?\n)*)/m.exec(yml) || [])[1] || '';
+  const get = (key) => Number((new RegExp(`^\\s+${key}:\\s*(\\d+)`, 'm').exec(section) || [])[1]);
+  return { token: get('token_expiry_sec'), refresh: get('refresh_token_expiry_sec') };
+}
+
+test('sessions use the lifetimes in local.yml, and the refresh token outlives the session', async () => {
+  const want = configuredLifetimes();
+  assert.ok(want.token > 0 && want.refresh > want.token, JSON.stringify(want));
+  const auth = await authenticateDevice();
+  assert.equal(auth.status, 200, auth.text);
+  assert.equal(lifetime(auth.json.token), want.token);
+  assert.equal(lifetime(auth.json.refresh_token), want.refresh);
+});
+
+test('a refresh token gives a new working session; a bad one is rejected', async () => {
+  const auth = await authenticateDevice();
+  assert.equal(auth.status, 200, auth.text);
+  const basic = { Authorization: 'Basic ' + Buffer.from(SERVER_KEY + ':').toString('base64') };
+  const fresh = await request('POST', '/v2/account/session/refresh', { body: JSON.stringify({ token: auth.json.refresh_token }), headers: basic });
+  assert.equal(fresh.status, 200, fresh.text);
+  assert.equal(typeof fresh.json.token, 'string');
+  const hello = await rpc('hello', fresh.json.token);
+  assert.equal(hello.status, 200, hello.text);
+  const bad = await request('POST', '/v2/account/session/refresh', { body: JSON.stringify({ token: auth.json.token }), headers: basic });
+  assert.equal(bad.status, 401, 'a session token is not a refresh token: ' + bad.text);
+  const garbage = await request('POST', '/v2/account/session/refresh', { body: JSON.stringify({ token: 'not-a-token' }), headers: basic });
+  assert.equal(garbage.status, 401, garbage.text);
+});
+
 test('hello with a session and no body answers with the caller and dev mode', async () => {
   const res = await rpc('hello', player.token);
   assert.equal(res.status, 200, res.text);
