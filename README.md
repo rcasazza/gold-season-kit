@@ -1,14 +1,26 @@
 # gold-season-kit
 
-Free, open-source weekly seasons, rank rewards and daily streaks for [Nakama](https://heroiclabs.com/nakama/) and Godot 4.
+Free, open-source weekly seasons, rank rewards and daily login streaks for Godot 4 games, on your own [Nakama](https://heroiclabs.com/nakama/) game server.
 
-![Gold Rush Lite demo: play a round, see your rank, claim the season reward and the daily reward](docs/demo.gif)
+![Season Kit for Nakama: the season panel with the countdown, the player's rank, the top players, season rewards and the daily reward button](docs/thumbnail.png)
 
-- **Seasons that pay out exactly once.** The leaderboard resets every week. Every player gets a reward by final rank, including for the latest season that ended while the server was down (older missed seasons take one `season_settle` call), and a claim pays the wallet once even if it is retried.
-- **Daily streaks without double claims.** One claim per UTC day, a 7-day streak, and parallel claims pay once.
-- **A drop-in Godot panel.** A GDScript client and a season panel scene that shows standings, rewards and the daily reward button, and stays usable when the server is down.
+**Who it's for:** Godot 4 developers who want a weekly competition and a daily reward in their game without writing the backend. Your game calls it from GDScript; the server side is a ready-made Nakama module.
 
-Apache-2.0. A Nakama server module in TypeScript, a Godot 4 addon and a small demo game. Nakama is a trademark of Heroic Labs; this project is not affiliated with Heroic Labs.
+**What you run:** Nakama 3.43 with Postgres. The included Docker setup runs both on your machine for development, and on a small Linux server (VPS) for real players once you've followed the [going-live checklist](docs/integration.md#going-live). Any other Nakama 3.43 host that loads JavaScript runtime modules, such as Heroic Labs' managed Heroic Cloud, may work but is untested.
+
+**What your players get:**
+
+- **A weekly season.** Their scores go on a leaderboard that resets every Monday at 00:00 UTC. When a season ends, everyone who scored gets gold by final rank (by default 500 for 1st down to 25 for taking part), claimed once into their Nakama wallet.
+- **A daily reward with a 7-day streak.** One claim per day, growing from 10 to 100 gold; missing a day starts over.
+- **A ready-made season screen** (above): countdown, rank, top players, rewards to claim and the daily button. Use it as is or build your own on the GDScript client.
+
+**Why it's safe to rely on** (details in [Known limits](#known-limits)):
+
+- A reward pays once, even if a claim is retried.
+- Players can't write the leaderboard or create their own rewards. Scores still come from the game; the server caps each one.
+- Seasons that end while the server is down are settled when it comes back (up to five).
+
+Apache-2.0. A Nakama server module in TypeScript, a Godot 4 addon and a small demo game ([see it play](#demo-gold-rush-lite)). Nakama is a trademark of Heroic Labs; this project is not affiliated with Heroic Labs.
 
 Written largely with Claude Code (an AI coding assistant) under the maintainer's direction, then reviewed and tested; the [design notes](docs/design/) record each step's reviews and test results.
 
@@ -118,7 +130,7 @@ When a season ends, the kit gives every player a reward entry by final rank (def
 Seasons are settled three ways, and settling twice is harmless:
 
 1. Nakama's leaderboard reset hook, at the moment the season ends.
-2. At startup, for the most recent season that ended while the server was down (Nakama does not run reset hooks for resets it missed).
+2. At startup and after each reset hook: the latest ended season and the four before it, so seasons that ended while the server was down, or whose settlement failed, are caught up (Nakama does not run reset hooks for resets it missed). Claiming a reward from a part-settled season also finishes it.
 3. `season_settle`, a server-only RPC (call it with the http key) for anything else:
 
 ```bash
@@ -146,7 +158,7 @@ Dev mode also enables `dev_set_day_offset {"days": N}` (N from -31 to 400), whic
 - **Single node.** The kit targets a single Nakama node.
 - **UTC only.** The weekly season resets at 00:00 UTC on Monday, and the daily reward day starts at UTC midnight, for every player.
 - **Leaderboard ids can't change settings.** Nakama never changes an existing leaderboard, so a new cron needs a new leaderboard id.
-- **Missed resets.** If the server was down for more than one reset, only the latest missed season is settled automatically; settle older ones with `season_settle` and their end time. A reset that happens while Nakama is starting up is missed by both the hook and the startup check, so run `season_settle {}` after a restart near a reset.
+- **Missed resets.** The startup check and each reset settle the latest five ended seasons. If the server was down for longer than that, settle older ones with `season_settle` and their end time. A reset that happens while Nakama is starting up is missed by both the hook and the startup check, and is settled at the next reset; run `season_settle {}` after a restart near a reset to settle it sooner.
 - **Last-instant scores.** A score submitted in the last instant before a reset can be committed after the season is settled and miss its reward.
 - **Client-reported scores.** The server caps a submit at 50 gold and one per second, but a modified client can still submit the cap every time.
 - **Live rank vs reward rank.** Live ranks (`season_submit`, `season_info`) are Nakama's leaderboard positions, which break ties by who scored first. Rewards rank equal scores together, so a tied player's reward can show a better rank than the live one (for example, live rank 16, reward rank 13).
@@ -157,6 +169,8 @@ Dev mode also enables `dev_set_day_offset {"days": N}` (N from -31 to 400), whic
 ## Demo: Gold Rush Lite
 
 `demo/gold_rush_lite` is a small Godot 4 game that uses the addon: log in with the device, collect gold for 60 s, submit the gold, then open the season panel and claim rewards. The [quick start](#quick-start-about-15-minutes) runs it.
+
+![Gold Rush Lite demo: play a round, see your rank, claim the season reward and the daily reward](docs/demo.gif)
 
 Settings:
 - Server: `NAKAMA_HOST`, `NAKAMA_PORT`, `NAKAMA_SERVER_KEY` and `NAKAMA_SCHEME` env vars, or user args such as `-- --port=7350 --server-key=...`.

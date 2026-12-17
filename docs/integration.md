@@ -91,7 +91,7 @@ Before real players connect:
 
 **Resets** happen on their own. At each reset the log shows `season gold_season_v1:<end time> settled by hook: N participants, M rewarded`.
 
-**After a restart** the module settles the most recent season that ended while Nakama was down (`startup season check gold_season_v1: settled`). If Nakama was down for more than one reset, or restarted within a few seconds of a reset, settle the rest by hand:
+**After a restart** the module settles the latest ended season and the four before it, if they aren't settled yet (`startup season check gold_season_v1: settled`, and `settled late by the startup catch-up` for earlier ones). Each reset does the same, so a season missed while Nakama was restarting is settled at the next reset. If Nakama was down for more than five resets, or you don't want to wait, settle by hand:
 
 ```bash
 curl -X POST "https://your-server/v2/rpc/season_settle?http_key=$NAKAMA_HTTP_KEY&unwrap" -d '{}'
