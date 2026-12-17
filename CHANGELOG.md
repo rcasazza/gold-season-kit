@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 - 2026-12-17
+
+Security release: update the server module and your `.env` (see the two **Upgrading** notes below). The Godot addon's code is unchanged.
 
 - **Security: players could create their own season rewards and claim any amount**, and could plant a daily streak before their first claim. Nakama's object permissions stop clients changing the kit's objects but not creating new ones. The module now refuses client writes and deletes in all its collections, and `season_claim` checks each reward against the server's own record of the season (the player's score and what that score earned) before paying.
   **Upgrading:** rewards forged before the upgrade are refused when claimed. For seasons settled by 0.1.1, whose records predate the check, a claim is paid only up to the largest configured reward. A daily streak planted before the upgrade keeps counting until the player misses a day. Seasons settled by 0.1.1 are checked against the reward and currency settings in effect now, so if you changed `rewards.currency` or lowered the largest reward since, unclaimed rewards from those seasons are refused. Check the wallet ledger (`reason: season_reward`) for unusually large payouts.
