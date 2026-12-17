@@ -22,7 +22,7 @@ Contents:
 
 1. Install the **Nakama Godot client v3.4.0 from its [GitHub release](https://github.com/heroiclabs/nakama-godot/releases/tag/v3.4.0)**. The older version in the Asset Library doesn't work with the kit. Copy its `addons/com.heroiclabs.nakama` folder into your project.
 2. Add the Nakama autoload: Project Settings > Globals > Autoload, path `res://addons/com.heroiclabs.nakama/Nakama.gd`, name `Nakama`.
-3. Download `season_kit-v<version>.zip` from the [releases page](https://github.com/rcasazza/gold-season-kit/releases) and unzip it into your project folder, so you get `addons/season_kit`. Or install it from the Godot Asset Library.
+3. Download `season_kit-v<version>.zip` from the [releases page](https://github.com/rcasazza/gold-season-kit/releases) and unzip it into your project folder, so you get `addons/season_kit`. The zip adds nothing else to your project.
 4. Optional: enable "Season Kit" under Project Settings > Plugins. The classes work without it.
 
 You now have two global classes: `SeasonKitClient`, which calls the server, and `SeasonKitPanel`, a ready-made season screen.
