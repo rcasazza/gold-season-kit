@@ -77,6 +77,7 @@ func _run() -> void:
 	# --- 2. Log in ---
 	DirAccess.remove_absolute(Backend.DEVICE_ID_FILE) # a new player for every run
 	_check(Backend.kit != null, "backend.gd creates the kit at startup")
+	_check(Nakama.logger._level == NakamaLogger.LOG_LEVEL.ERROR, "backend.gd sets the Nakama log level to errors only (no session tokens in logs)")
 	var kit := Backend.kit
 	var title := _make("res://title.gd", Control.new(), {"Status": Label.new()})
 	add_child(title)
@@ -166,6 +167,7 @@ func _run() -> void:
 	var screen := _make("res://season_screen.gd", Control.new())
 	add_child(screen)
 	_check(screen.get_children().any(func(c): return c is SeasonKitPanel), "season_screen.gd adds a SeasonKitPanel")
+	_check(screen.MENU == "res://title.tscn", "season_screen.gd goes back to the title scene the guide makes (%s)" % screen.MENU)
 	screen.queue_free()
 
 	# --- 6. Your own UI ---

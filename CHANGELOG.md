@@ -6,6 +6,7 @@
 - README: a "How it compares" section on Nakama's own tournaments, Hiro, Talo and hosted services such as LootLocker.
 - Addon README: the example is now a complete scene script. It keeps a device id in `user://` instead of `OS.get_unique_id()`, which doesn't work on Web, checks the login, and no longer calls an undefined `save_session()`.
 - Quick start step 2 and `.env.example` now say to set `COMPOSE_PROJECT_NAME` for a second clone on the same machine, before its first `docker compose up`. Before, the README mentioned it only after step 8.
+- Godot guide, for beginners: how to make the title scene and set it as the main scene; `PORT` must match `NAKAMA_API_PORT`; download `nakama-3.4.0.zip` and copy only its `addons/com.heroiclabs.nakama` folder; `season_screen.gd` returns to `res://title.tscn` instead of a `menu.tscn` the guide never made; and `backend.gd` sets the Nakama client's log level to errors, because at its default level the client logs every request, including the session token.
 
 ## 0.1.2 - 2026-12-17
 

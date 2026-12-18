@@ -21,7 +21,7 @@ Contents:
 
 ## 1. Install the addons
 
-1. Install the **Nakama Godot client v3.4.0 from its [GitHub release](https://github.com/heroiclabs/nakama-godot/releases/tag/v3.4.0)**. The older version in the Asset Library doesn't work with the kit. Copy its `addons/com.heroiclabs.nakama` folder into your project.
+1. Install the **Nakama Godot client v3.4.0 from its [GitHub release](https://github.com/heroiclabs/nakama-godot/releases/tag/v3.4.0)**. The older version in the Asset Library doesn't work with the kit. Download `nakama-3.4.0.zip` and unzip it outside your project. Then copy only its `addons/com.heroiclabs.nakama` folder into your project's `addons` folder (create `addons` if you don't have one), so the client is at `res://addons/com.heroiclabs.nakama`.
 2. Add the Nakama autoload: Project Settings > Globals > Autoload, path `res://addons/com.heroiclabs.nakama/Nakama.gd`, name `Nakama`.
 3. Download `season_kit-v<version>.zip` from the [releases page](https://github.com/rcasazza/gold-season-kit/releases) and unzip it into your project folder, so you get `addons/season_kit`. The zip adds nothing else to your project.
 4. Optional: enable "Season Kit" under Project Settings > Plugins. The classes work without it.
@@ -42,7 +42,7 @@ extends Node
 signal logged_in
 
 const HOST := "127.0.0.1"
-const PORT := 7350
+const PORT := 7350 # the NAKAMA_API_PORT in your server's .env
 const SCHEME := "http"
 const SERVER_KEY := "defaultkey" # the NAKAMA_SERVER_KEY in your server's .env
 const DEVICE_ID_FILE := "user://device_id"
@@ -56,7 +56,9 @@ signal _login_done(error: String)
 
 
 func _ready() -> void:
-	client = Nakama.create_client(SERVER_KEY, HOST, PORT, SCHEME)
+	# 3 s timeout; log only errors. At its default level the Nakama client prints every
+	# request, including the player's session token.
+	client = Nakama.create_client(SERVER_KEY, HOST, PORT, SCHEME, 3, NakamaLogger.LOG_LEVEL.ERROR)
 	kit = SeasonKitClient.new(client)
 	kit.session_refreshed.connect(_on_session_refreshed)
 	kit.session_expired.connect(login) # log in again; the next request works
@@ -121,7 +123,11 @@ func _device_id() -> String:
 	return id
 ```
 
-Call it once from your first scene:
+Call it once from your first scene. To make one:
+1. Scene > New Scene, choose **User Interface** (a `Control` root), and rename the root `Title`.
+2. Add a `Label` child and name it `Status`.
+3. Attach this script to `Title`, and save the scene as `res://title.tscn`.
+4. Make it the scene the game starts with: Project Settings > Application > Run > Main Scene, `res://title.tscn`.
 
 ```gdscript
 # res://title.gd
@@ -140,7 +146,9 @@ Notes:
 - Logging in with the device is one quick request, so the game simply logs in at every launch; there's nothing to save between runs except the device id.
 - The Nakama client refreshes the session by itself before it expires. If that's no longer possible, a request fails with code 16, the kit emits `session_expired`, and `Backend` logs in again. The next request works.
 - Deleting `user://device_id`, or a new install, makes a new player. To keep players across devices, link a real login (email, Steam, Apple, Google); the Nakama client has a call for each.
+- `PORT` must match `NAKAMA_API_PORT` in the server's `.env` (7350 unless you changed it). If the title says "Can't reach the server", check the port first.
 - For a server on another machine, use its address, `"https"` and your own server key. A web export served over https can't call an `http` server.
+- `backend.gd` sets the Nakama client's log level to errors only. At its default level the client prints every request, including the player's session token, to the output and to log files.
 
 ## 3. Set the player's name
 
@@ -215,9 +223,9 @@ func finish_round(earned: int) -> void:
 ```gdscript
 # res://season_screen.gd
 extends Control
-## A scene that shows the kit's season panel and returns to the menu when it closes.
+## A scene that shows the kit's season panel and returns to the title when it closes.
 
-const MENU := "res://menu.tscn"
+const MENU := "res://title.tscn" # the scene to go back to: your own menu, if you have one
 
 
 func _ready() -> void:
@@ -226,6 +234,8 @@ func _ready() -> void:
 	panel.setup(Backend.kit)
 	panel.closed.connect(func(): get_tree().change_scene_to_file(MENU))
 ```
+
+To use it, make a scene with a `Control` root, attach this script, and save it as `res://season_screen.tscn`. Open it from a button or at the end of a round with `get_tree().change_scene_to_file("res://season_screen.tscn")`. When the player closes the panel, the game goes back to `MENU`; going back to the title logs in again, which is quick and harmless.
 
 To restyle it, set a `theme` on the panel or a parent. Set `top_count_shown` to show fewer rows. The panel is also a working example of everything in the next section: see `addons/season_kit/season_panel.gd`.
 

@@ -53,8 +53,8 @@ for path in "$WORK"/*.gd; do
   [ "$f" = run_guide.gd ] && continue
   case " $EXPECTED " in *" $f "*) ;; *) echo "error: res://$f in docs/godot-guide.md isn't tested by run_guide.gd" >&2; exit 1;; esac
 done
-sed -i.bak "s/^const PORT := 7350$/const PORT := $PORT/" "$WORK/backend.gd" && rm "$WORK/backend.gd.bak"
-grep -q "^const PORT := $PORT$" "$WORK/backend.gd" || { echo "error: backend.gd has no 'const PORT := 7350' line" >&2; exit 1; }
+sed -i.bak "s/^const PORT := 7350 /const PORT := $PORT /" "$WORK/backend.gd" && rm "$WORK/backend.gd.bak"
+grep -q "^const PORT := $PORT " "$WORK/backend.gd" || { echo "error: backend.gd has no 'const PORT := 7350 # ...' line" >&2; exit 1; }
 
 cat > "$WORK/project.godot" <<'PROJ'
 config_version=5
