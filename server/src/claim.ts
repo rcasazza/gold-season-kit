@@ -9,7 +9,8 @@ import { CLAIMS_COLLECTION, Payout, payoutFor, RESULTS_COLLECTION, RETRY_COLLECT
 export const MAX_PENDING_PAGES = 50;
 export const PENDING_PAGE_SIZE = 100;
 export const MAX_PENDING_SHOWN = 100;
-const CLAIM_ATTEMPTS = 2;
+// Attempts to pay a reward that settlement re-runs keep rewriting; then the player is asked to retry.
+const CLAIM_ATTEMPTS = 3;
 // A claim retries a season's settlement only once the normal run has had this long (seconds
 // after the period ended), and at most once per RETRY_INTERVAL_SEC per season across all players.
 export const RETRY_GRACE_SEC = 300;
@@ -135,12 +136,6 @@ export function seasonClaimRpc(ctx: nkruntime.Context, logger: nkruntime.Logger,
     }
     throw rpcError(Code.NOT_FOUND, 'reward not found');
   }
-  const gold = reward.value.gold;
-  const currency = typeof reward.value.currency === 'string' ? reward.value.currency : config.rewards.currency;
-  if (typeof gold !== 'number' || gold % 1 !== 0 || gold <= 0) {
-    logger.error('season reward %s for %s has invalid gold %v', rewardId, userId, gold);
-    throw rpcError(Code.INTERNAL, 'reward is invalid');
-  }
   // Settlement writes rewards first and the results snapshot last.
   let results = readOwn(nk, RESULTS_COLLECTION, rewardId, SYSTEM_USER_ID);
   if (!results) {
@@ -152,17 +147,25 @@ export function seasonClaimRpc(ctx: nkruntime.Context, logger: nkruntime.Logger,
       throw rpcError(Code.UNAVAILABLE, 'season is still being settled, try again shortly');
     }
   }
-  const forged = forgeryReason(nk, config, rewardId, userId, reward, results);
-  if (forged !== null) {
-    logger.warn('refused season reward %s for %s: %s', rewardId, userId, forged);
-    throw rpcError(Code.INTERNAL, 'reward is invalid');
-  }
 
-  const changeset: { [currency: string]: number } = {};
-  changeset[currency] = gold;
+  // Each attempt checks and pays the exact reward version it deletes, so a reward a
+  // settlement re-run rewrote is checked again rather than paid at the amount first read.
   let current: nkruntime.StorageObject = reward;
-  let result: { walletUpdateAcks: nkruntime.WalletUpdateResult[] } | null = null;
-  for (let attempt = 1; result === null; attempt++) {
+  for (let attempt = 1; ; attempt++) {
+    const gold = current.value.gold;
+    const currency = typeof current.value.currency === 'string' ? current.value.currency : config.rewards.currency;
+    if (typeof gold !== 'number' || gold % 1 !== 0 || gold <= 0) {
+      logger.error('season reward %s for %s has invalid gold %v', rewardId, userId, gold);
+      throw rpcError(Code.INTERNAL, 'reward is invalid');
+    }
+    const forged = forgeryReason(nk, config, rewardId, userId, current, results);
+    if (forged !== null) {
+      logger.warn('refused season reward %s for %s: %s', rewardId, userId, forged);
+      throw rpcError(Code.INTERNAL, 'reward is invalid');
+    }
+    const changeset: { [currency: string]: number } = {};
+    changeset[currency] = gold;
+    let result: { walletUpdateAcks: nkruntime.WalletUpdateResult[] };
     try {
       // One database transaction (core_multi.go, Nakama v3.43.0): the claim record is created
       // (fails if it exists), the reward is deleted (fails if it changed), and the wallet is
@@ -196,19 +199,27 @@ export function seasonClaimRpc(ctx: nkruntime.Context, logger: nkruntime.Logger,
         }
         throw rpcError(Code.ALREADY_EXISTS, 'reward already claimed');
       }
-      // A settlement re-run rewrote the reward (new version) between our read and update:
-      // retry once with the fresh version.
       const fresh = readOwn(nk, REWARDS_COLLECTION, rewardId, userId);
-      if (!fresh || fresh.version === current.version || attempt >= CLAIM_ATTEMPTS) {
-        throw e;
+      if (!fresh) {
+        throw rpcError(Code.NOT_FOUND, 'reward not found');
+      }
+      if (fresh.version === current.version) {
+        throw e; // not a rewrite: a real failure
+      }
+      // A settlement re-run rewrote the reward between our read and update.
+      if (attempt >= CLAIM_ATTEMPTS) {
+        logger.warn('season reward %s for %s kept changing during the claim; asked the player to retry', rewardId, userId);
+        throw rpcError(Code.UNAVAILABLE, 'season is still being settled, try again shortly');
       }
       current = fresh;
+      // A re-run rewrites the snapshot last; use the newest one if it's there.
+      results = readOwn(nk, RESULTS_COLLECTION, rewardId, SYSTEM_USER_ID) || results;
+      continue;
     }
+    const ack = result && result.walletUpdateAcks && result.walletUpdateAcks[0];
+    const balance = ack && ack.updated && typeof ack.updated[currency] === 'number' ? ack.updated[currency] : null;
+    return JSON.stringify({ reward_id: rewardId, granted: gold, currency: currency, balance: balance });
   }
-
-  const ack = result && result.walletUpdateAcks && result.walletUpdateAcks[0];
-  const balance = ack && ack.updated && typeof ack.updated[currency] === 'number' ? ack.updated[currency] : null;
-  return JSON.stringify({ reward_id: rewardId, granted: gold, currency: currency, balance: balance });
 }
 
 export interface PendingReward {

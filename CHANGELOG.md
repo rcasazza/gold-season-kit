@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A claim made while settlement re-runs kept rewriting the reward could fail with a generic error. It now tries up to three times, then answers code 14, "season is still being settled, try again shortly", without paying. A retried claim also checks the rewritten reward again and pays its amount, instead of the amount it read first. If the reward disappears with no claim, the answer is now code 5, "reward not found".
+
 ## 0.1.3 - 2026-12-17
 
 Docs and demo release. The server module and the addon's code are unchanged from 0.1.2; only the version number and the addon's README differ.

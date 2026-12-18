@@ -152,7 +152,7 @@ Pays one pending reward into the caller's Nakama wallet. It pays exactly once: t
 - `5 reward not found`: no such reward for this caller. Players can't see or claim each other's rewards.
 - `6 reward already claimed`: it was paid before. If you retried after a network failure, treat this as success and refresh.
 - `13 reward is invalid`: the stored reward doesn't match what the server recorded for that season (the player's score in it, the amount that score earned, the currency), or is damaged. It isn't paid; the Nakama log says why.
-- `14 season is still being settled, try again shortly`: the reward exists but the season's settlement hasn't finished. Settlement normally takes seconds; if it failed, claims retry it (at most once a minute per season, from five minutes after the season ended), as do the next resets and the startup check. Retry the claim later; the Nakama log says what failed.
+- `14 season is still being settled, try again shortly`: the reward exists but the season's settlement hasn't finished. Settlement normally takes seconds; if it failed, claims retry it (at most once a minute per season, from five minutes after the season ended), as do the next resets and the startup check. Retry the claim later; the Nakama log says what failed. It's also the answer if a settlement re-run keeps rewriting the reward while it's being claimed; nothing is paid, and a retry a moment later works.
 
 ### season_settle
 

@@ -103,7 +103,21 @@ describe('seasonClaimRpc (T7)', () => {
     expect(nk.wallets.get('a')).toEqual({ gold: 500 });
   });
 
-  it('gives up after the retry and leaves nothing changed when the reward keeps changing', () => {
+  it('pays on the third attempt when two settlement re-runs rewrote the reward', () => {
+    const { nk, key } = settled({ a: 10 });
+    const realRead = nk.storageRead.bind(nk);
+    let rewrites = 0;
+    nk.storageRead = (reqs) => {
+      const out = realRead(reqs);
+      if (rewrites < 2 && reqs[0].collection === REWARDS_COLLECTION) nk.storage.get(nk.sk(REWARDS_COLLECTION, key, 'a'))!.version = 'v-' + rewrites++;
+      return out;
+    };
+    expect(claim(nk, 'a', key)).toEqual(expect.objectContaining({ granted: 500, balance: 500 }));
+    expect(nk.calls.filter((c) => c === 'multiUpdate')).toHaveLength(3);
+    expect(nk.wallets.get('a')).toEqual({ gold: 500 });
+  });
+
+  it('answers "try again" (code 14) and leaves nothing changed when the reward keeps changing', () => {
     const { nk, key } = settled({ a: 10 });
     const realRead = nk.storageRead.bind(nk);
     let n = 0;
@@ -112,21 +126,84 @@ describe('seasonClaimRpc (T7)', () => {
       if (reqs[0].collection === REWARDS_COLLECTION) nk.storage.get(nk.sk(REWARDS_COLLECTION, key, 'a'))!.version = 'v-' + n++;
       return out;
     };
-    expect(() => claim(nk, 'a', key)).toThrow(/Storage delete rejected/);
-    expect(nk.calls.filter((c) => c === 'multiUpdate')).toHaveLength(2);
+    const logger = makeLogger();
+    expectRpcError(() => seasonClaimRpc(player('a'), logger, nk.asNk(), JSON.stringify({ reward_id: key })), Code.UNAVAILABLE, 'season is still being settled, try again shortly');
+    expect(nk.calls.filter((c) => c === 'multiUpdate')).toHaveLength(3);
     expect(nk.storage.get(nk.sk(CLAIMS_COLLECTION, key, 'a'))).toBeUndefined();
+    expect(nk.storage.get(nk.sk(REWARDS_COLLECTION, key, 'a'))).toBeDefined();
     expect(nk.wallets.get('a')).toBeUndefined();
+    expect(logger.lines.some((l) => l.includes('kept changing'))).toBe(true);
   });
 
-  it('rethrows when the reward vanished and no claim exists', () => {
+  it('checks a rewritten reward again and pays its amount, not the first one read', () => {
+    const { nk, key } = settled({ a: 10 });
+    const realRead = nk.storageRead.bind(nk);
+    let bumped = false;
+    nk.storageRead = (reqs) => {
+      const out = realRead(reqs);
+      if (!bumped && reqs[0].collection === RESULTS_COLLECTION) {
+        bumped = true;
+        // After the claim read the reward and snapshot, a re-run after a config change
+        // rewrites both: a new reward amount, and a snapshot whose table agrees.
+        const r = nk.storage.get(nk.sk(REWARDS_COLLECTION, key, 'a'))!;
+        r.value = { ...r.value, gold: 600 };
+        r.version = 'rewritten';
+        const snap = nk.storage.get(nk.sk(RESULTS_COLLECTION, key, SYSTEM_USER_ID))!;
+        snap.value = { ...snap.value, payouts: [{ min_score: 1, gold: 600 }] };
+      }
+      return out;
+    };
+    expect(claim(nk, 'a', key)).toEqual(expect.objectContaining({ granted: 600, balance: 600 }));
+    expect(nk.wallets.get('a')).toEqual({ gold: 600 });
+  });
+
+  it('keeps the snapshot it already read if a retry finds none', () => {
+    const { nk, key } = settled({ a: 10 });
+    const realRead = nk.storageRead.bind(nk);
+    let bumped = false;
+    nk.storageRead = (reqs) => {
+      const out = realRead(reqs);
+      if (!bumped && reqs[0].collection === RESULTS_COLLECTION) {
+        bumped = true;
+        nk.storage.get(nk.sk(REWARDS_COLLECTION, key, 'a'))!.version = 'rewritten';
+        nk.storage.delete(nk.sk(RESULTS_COLLECTION, key, SYSTEM_USER_ID));
+      }
+      return out;
+    };
+    expect(claim(nk, 'a', key)).toEqual(expect.objectContaining({ granted: 500, balance: 500 }));
+    expect(nk.calls.filter((c) => c === 'multiUpdate')).toHaveLength(2);
+  });
+
+  it('refuses a rewritten reward that fails the check, instead of paying the first amount read', () => {
+    const { nk, key } = settled({ a: 10 });
+    const realRead = nk.storageRead.bind(nk);
+    let bumped = false;
+    nk.storageRead = (reqs) => {
+      const out = realRead(reqs);
+      if (!bumped && reqs[0].collection === RESULTS_COLLECTION) {
+        bumped = true; // after the claim read the honest reward and the snapshot
+        const r = nk.storage.get(nk.sk(REWARDS_COLLECTION, key, 'a'))!;
+        r.value = { ...r.value, gold: 9999 };
+        r.version = 'rewritten';
+      }
+      return out;
+    };
+    expectRpcError(() => claim(nk, 'a', key), Code.INTERNAL, 'reward is invalid');
+    expect(nk.calls.filter((c) => c === 'multiUpdate')).toHaveLength(1); // the first attempt ran, then the retry refused
+    expect(nk.wallets.get('a')).toBeUndefined();
+    expect(nk.storage.get(nk.sk(CLAIMS_COLLECTION, key, 'a'))).toBeUndefined();
+  });
+
+  it('answers not found when the reward vanished and no claim exists', () => {
     const { nk, key } = settled({ a: 10 });
     const realUpdate = nk.multiUpdate.bind(nk);
     nk.multiUpdate = (...args: Parameters<FakeNakama['multiUpdate']>) => {
       nk.storage.delete(nk.sk(REWARDS_COLLECTION, key, 'a'));
       return realUpdate(...args);
     };
-    expect(() => claim(nk, 'a', key)).toThrow(/Storage delete rejected/);
+    expectRpcError(() => claim(nk, 'a', key), Code.NOT_FOUND, 'reward not found');
     expect(nk.calls.filter((c) => c === 'multiUpdate')).toHaveLength(1);
+    expect(nk.wallets.get('a')).toBeUndefined();
   });
 
   it('removes a leftover reward that a settlement re-run recreated after the claim', () => {
