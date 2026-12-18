@@ -10,11 +10,25 @@ extends PanelContainer
 ## The panel never awaits the client: it sends requests and draws from the client's
 ## signals, so freeing it while a request is running is safe. Set `theme` on the panel or
 ## a parent to restyle it.
+##
+## Every string the player sees goes through tr(), so a project's translations apply. Text
+## with numbers is translated as a format string first, such as "Rank %s in %s: %s %s".
+## Server and client error messages are passed through tr() as they are.
+##
+## The panel fits a 320 x 568 portrait screen in the default theme: long names are cut short
+## with an ellipsis, reward rows wrap, and the top list and rewards scroll.
 
 signal closed
 
 ## How many leaderboard rows to show.
 @export var top_count_shown := 20
+## The name shown at the top and in reward rows, such as "Weekly Gold". Empty shows the
+## season's leaderboard id.
+@export var title := "":
+	set(value):
+		title = value
+		if is_node_ready():
+			_render_season()
 
 const FIRST_REFETCH_JITTER_MIN := 1.0
 const FIRST_REFETCH_JITTER_MAX := 5.0
@@ -69,7 +83,7 @@ func setup(season_client: SeasonKitClient) -> void:
 func refresh() -> void:
 	if _sc == null:
 		return
-	_set_status("Loading…", "loading")
+	_set_status(tr("Loading…"), "loading")
 	_sc.get_season()
 	_sc.get_daily()
 
@@ -144,13 +158,13 @@ func _on_daily_updated(data: Dictionary) -> void:
 
 func _on_reward_claimed(data: Dictionary) -> void:
 	_claiming.erase(str(data.get("reward_id", "")))
-	_set_status("+%s %s (balance %s)" % [_num(data.get("granted")), str(data.get("currency", "")), _num(data.get("balance"))], "info")
+	_set_status(_tf("+%s %s (balance %s)", [_num(data.get("granted")), str(data.get("currency", "")), _num(data.get("balance"))]), "info")
 	_sc.get_season()
 
 
 func _on_daily_claimed(data: Dictionary) -> void:
 	_daily_busy = false
-	_set_status("+%s %s, streak day %s (balance %s)" % [_num(data.get("granted")), str(data.get("currency", "")), _num(data.get("streak")), _num(data.get("balance"))], "info")
+	_set_status(_tf("+%s %s, streak day %s (balance %s)", [_num(data.get("granted")), str(data.get("currency", "")), _num(data.get("streak")), _num(data.get("balance"))]), "info")
 	_sc.get_daily()
 
 
@@ -182,7 +196,7 @@ func _on_request_error(rpc_id: String, arg: String, error: Dictionary) -> void:
 		"daily_status":
 			_daily_refetch_at = _sc.server_now() + _daily_backoff
 			_daily_backoff = minf(_daily_backoff * 2.0, BACKOFF_MAX)
-	_set_status(str(error.get("error", "Request failed")), "error")
+	_set_status(tr(str(error.get("error", "Request failed"))), "error")
 
 
 func _on_claim_pressed(reward_id: String) -> void:
@@ -228,27 +242,27 @@ func _render_countdown() -> void:
 		%Countdown.text = ""
 		return
 	var left := _sc.seconds_until(_season.get("ends_at", 0))
-	%Countdown.text = "Ends in " + SeasonKitClient.format_countdown(left) if left > 0 else "Season ended, updating…"
+	%Countdown.text = _tf("Ends in %s", [SeasonKitClient.format_countdown(left)]) if left > 0 else tr("Season ended, updating…")
 
 
 func _render_season() -> void:
-	%SeasonName.text = str(_season.get("season_id", "Season")) if not _season.is_empty() else "Season"
+	%SeasonName.text = _season_name(_season.get("season_id"))
 	_render_countdown()
 	var me = _season.get("me")
 	if _season.is_empty():
-		%MyRank.text = "Loading…"
+		%MyRank.text = tr("Loading…")
 	elif me is Dictionary:
-		%MyRank.text = "You: rank %s, score %s" % [_num(me.get("rank")), _num(me.get("score"))]
+		%MyRank.text = _tf("You: rank %s, score %s", [_num(me.get("rank")), _num(me.get("score"))])
 	else:
-		%MyRank.text = "You: no score yet this season"
+		%MyRank.text = tr("You: no score yet this season")
 	_clear(%TopList)
 	var top = _season.get("top", [])
 	if not (top is Array) or top.is_empty():
-		_add_label(%TopList, "No scores yet" if not _season.is_empty() else "")
+		_add_label(%TopList, tr("No scores yet") if not _season.is_empty() else "")
 	else:
 		for entry in top.slice(0, top_count_shown):
 			if entry is Dictionary:
-				_add_label(%TopList, "%s. %s  %s" % [_num(entry.get("rank")), str(entry.get("username", "?")), _num(entry.get("score"))])
+				_add_label(%TopList, _tf("%s. %s  %s", [_num(entry.get("rank")), str(entry.get("username", "?")), _num(entry.get("score"))]))
 	_render_pending()
 
 
@@ -256,7 +270,7 @@ func _render_pending() -> void:
 	_clear(%PendingList)
 	var pending = _season.get("pending_rewards", [])
 	if not (pending is Array) or pending.is_empty():
-		_add_label(%PendingList, "No rewards to claim" if not _season.is_empty() else "")
+		_add_label(%PendingList, tr("No rewards to claim") if not _season.is_empty() else "")
 		return
 	for reward in pending:
 		if not (reward is Dictionary):
@@ -264,11 +278,14 @@ func _render_pending() -> void:
 		var reward_id := str(reward.get("reward_id", ""))
 		var row := HBoxContainer.new()
 		var label := Label.new()
-		label.text = "Rank %s in %s: %s %s" % [_num(reward.get("rank")), str(reward.get("season_id", "")), _num(reward.get("gold")), str(reward.get("currency", ""))]
+		label.text = _tf("Rank %s in %s (%s): %s %s", [_num(reward.get("rank")), _reward_season_name(reward.get("season_id")), _date(reward.get("ends_at")), _num(reward.get("gold")), str(reward.get("currency", ""))])
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		var button := Button.new()
 		button.name = "Claim"
-		button.text = "Claiming…" if _claiming.has(reward_id) else "Claim"
+		button.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		button.text = tr("Claiming…") if _claiming.has(reward_id) else tr("Claim")
 		button.disabled = _claiming.has(reward_id) or reward_id == ""
 		button.pressed.connect(_on_claim_pressed.bind(reward_id))
 		row.add_child(label)
@@ -279,13 +296,13 @@ func _render_pending() -> void:
 
 func _render_daily() -> void:
 	if _daily.is_empty():
-		%DailyLabel.text = "Daily reward"
+		%DailyLabel.text = tr("Daily reward")
 	else:
 		var streak := int(_daily.get("streak", 0))
-		var text := "Daily streak: day %d" % streak if streak > 0 else "Daily streak: none"
+		var text := _tf("Daily streak: day %d", [streak]) if streak > 0 else tr("Daily streak: none")
 		var expires = _daily.get("streak_expires_at")
 		if streak > 0 and expires != null and _sc != null and bool(_daily.get("can_claim", false)):
-			text += " (ends in %s)" % SeasonKitClient.format_countdown(_sc.seconds_until(expires))
+			text = _tf("%s (ends in %s)", [text, SeasonKitClient.format_countdown(_sc.seconds_until(expires))])
 		%DailyLabel.text = text
 	_render_daily_button()
 
@@ -293,17 +310,17 @@ func _render_daily() -> void:
 func _render_daily_button() -> void:
 	var button: Button = %DailyButton
 	if _daily.is_empty():
-		button.text = "Loading…"
+		button.text = tr("Loading…")
 		button.disabled = true
 	elif _daily_busy:
-		button.text = "Claiming…"
+		button.text = tr("Claiming…")
 		button.disabled = true
 	elif bool(_daily.get("can_claim", false)):
-		button.text = "Claim day %s: +%s %s" % [_num(_daily.get("next_streak")), _num(_daily.get("next_reward")), str(_daily.get("currency", ""))]
+		button.text = _tf("Claim day %s: +%s %s", [_num(_daily.get("next_streak")), _num(_daily.get("next_reward")), str(_daily.get("currency", ""))])
 		button.disabled = false
 	else:
 		var left := _sc.seconds_until(_daily.get("next_claim_at", 0)) if _sc != null else 0
-		button.text = "Come back in " + SeasonKitClient.format_countdown(left)
+		button.text = _tf("Come back in %s", [SeasonKitClient.format_countdown(left)])
 		button.disabled = true
 
 
@@ -313,7 +330,51 @@ static func _clear(container: Node) -> void:
 		child.queue_free()
 
 
+func _season_name(season_id) -> String:
+	if title != "":
+		return tr(title)
+	if season_id == null or str(season_id) == "":
+		return tr("Season")
+	return str(season_id)
+
+
+# A reward from the current season shows the title; older ones, or ones from another
+# leaderboard, show their own id.
+func _reward_season_name(season_id) -> String:
+	if title != "" and season_id != null and str(season_id) == str(_season.get("season_id", "")):
+		return tr(title)
+	if season_id == null or str(season_id) == "":
+		return tr("Season")
+	return str(season_id)
+
+
+# The UTC date a season ended, such as 2026-12-14, or "–" if unknown.
+static func _date(unix_time) -> String:
+	if unix_time == null or not (typeof(unix_time) == TYPE_INT or typeof(unix_time) == TYPE_FLOAT):
+		return "–"
+	return Time.get_date_string_from_unix_time(int(unix_time))
+
+
+# tr(key) % args, falling back to the untranslated key when a translation has a different
+# number of placeholders, so a bad translation can't stop the panel from drawing.
+func _tf(key: String, args: Array) -> String:
+	var text := tr(key)
+	if _placeholders(text) != _placeholders(key):
+		push_warning("season panel: translation of \"%s\" has the wrong placeholders; using the original" % key)
+		text = key
+	return text % args
+
+
+static func _placeholders(text: String) -> int:
+	return text.count("%s") + text.count("%d")
+
+
 static func _add_label(container: Node, text: String) -> void:
 	var label := Label.new()
 	label.text = text
+	label.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED # text already went through tr()
+	# Long player names are cut short so they can't widen the panel past a phone screen.
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.clip_text = true
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	container.add_child(label)

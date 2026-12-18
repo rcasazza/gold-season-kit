@@ -1,5 +1,5 @@
 import { requireUserId } from './auth';
-import { pendingRewards } from './claim';
+import { MAX_PENDING_READ, pendingRewards } from './claim';
 import { activeSeason, getConfig, KitConfig } from './config';
 import { Code, rpcError } from './errors';
 import { isStorageVersionConflict, OVERRIDE_INCREMENT, rankOrNull } from './nakama';
@@ -20,9 +20,14 @@ export function validateGold(input: JsonObject, config: KitConfig): number {
 
 // Claims the caller's submit slot, or throws resource exhausted (HTTP 429) if the last
 // submit was less than min_interval_ms ago or a concurrent submit won the race.
-// The slot is a system-only storage object written with a version check.
+// The slot is a system-only storage object written with a version check. With
+// min_interval_ms 0 there is no limit, so the slot is neither read nor written: concurrent
+// submits can't refuse each other.
 export function takeSubmitSlot(nk: nkruntime.Nakama, userId: string, nowMs: number, config: KitConfig): void {
   const interval = config.submit.min_interval_ms;
+  if (interval <= 0) {
+    return;
+  }
   const existing = nk.storageRead([{ collection: RATE_LIMIT_COLLECTION, key: RATE_LIMIT_KEY, userId: userId }]);
   const current = existing && existing.length > 0 ? existing[0] : null;
 
@@ -86,7 +91,7 @@ interface TopEntry {
 }
 
 // Season overview for the caller. Input: none or {}.
-export function seasonInfoRpc(ctx: nkruntime.Context, _logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
+export function seasonInfoRpc(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, payload: string): string {
   const userId = requireUserId(ctx);
   const config = getConfig();
   const input = parseObjectPayload(payload);
@@ -122,6 +127,8 @@ export function seasonInfoRpc(ctx: nkruntime.Context, _logger: nkruntime.Logger,
     server_time: Math.floor(Date.now() / 1000),
     me: owner ? { rank: rankOrNull(owner.rank), score: owner.score } : null,
     top: top,
-    pending_rewards: pendingRewards(nk, userId),
+    pending_rewards: pendingRewards(nk, userId, () => {
+      logger.warn('player %s has at least %d unclaimed rewards; season_info lists the newest of the oldest %d until some are claimed', userId, MAX_PENDING_READ, MAX_PENDING_READ);
+    }),
   });
 }

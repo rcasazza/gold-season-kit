@@ -144,7 +144,7 @@ func _ready() -> void:
 
 Notes:
 - Logging in with the device is one quick request, so the game simply logs in at every launch; there's nothing to save between runs except the device id.
-- The Nakama client refreshes the session by itself before it expires. If that's no longer possible, a request fails with code 16, the kit emits `session_expired`, and `Backend` logs in again. The next request works.
+- Sessions expire. The kit refreshes the session before its own requests (the Nakama client doesn't do this for RPCs) and emits `session_refreshed`, which `Backend` saves. Nakama's other calls, such as `update_account_async`, refresh it themselves. If a refresh is no longer possible, a request fails with code 16, the kit emits `session_expired`, and `Backend` logs in again. The next request works.
 - Deleting `user://device_id`, or a new install, makes a new player. To keep players across devices, link a real login (email, Steam, Apple, Google); the Nakama client has a call for each.
 - `PORT` must match `NAKAMA_API_PORT` in the server's `.env` (7350 unless you changed it). If the title says "Can't reach the server", check the port first.
 - For a server on another machine, use its address, `"https"` and your own server key. A web export served over https can't call an `http` server.
@@ -458,6 +458,17 @@ func _show(message: String) -> void:
 | 16 | Session expired | `session_expired` fires and `Backend` logs in again; retry. |
 
 The [server API reference](api.md) lists every field and error, and the [addon README](../godot/addons/season_kit/README.md) has the full client reference.
+
+## Web exports
+
+The kit works in a web export. The demo's smoke run passed in Chromium as a Godot 4.7.2 web export: login, a round, the submit, the season panel and the daily claim.
+
+- **Threads:** use the export's default single-threaded build (Thread Support off). The kit doesn't need threads, and the threaded build needs extra headers from your web host.
+- **CORS:** Nakama answers the browser's preflight check itself, allowing any origin and the `Authorization` header, so a game on `game.example.com` can call a server on `api.example.com` with no extra setup.
+- **Behind a proxy:** if nginx, Caddy or a load balancer sits in front of Nakama, it must pass `OPTIONS` requests and the `Authorization` header through unchanged. A proxy that answers `OPTIONS` itself, or drops the header, makes every request fail in the browser while desktop builds still work.
+- **https:** a page served over `https` can only call an `https` server; browsers block `http` calls from it. Put Nakama behind https and set `SCHEME := "https"`.
+- **Device id:** `user://device_id` is kept in the browser's storage for your site. Clearing site data, or a private window, makes a new player. `OS.get_unique_id()` doesn't work on the web, which is why the guide stores a random id.
+- **Errors:** if the server can't be reached, `login()` returns "Can't reach the server", as on desktop.
 
 ## Before you ship
 

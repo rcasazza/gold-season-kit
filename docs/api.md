@@ -107,7 +107,7 @@ The current season for the caller: times, their standing, the top players and th
 | `server_time` | The server's clock. Count down with `ends_at - server_time` plus the time since the response, not the device clock. |
 | `me` | The caller's `rank` and `score`, or `null` if they haven't scored this season. |
 | `top` | The top `info.top_count` players (20 by default), best first. These are Nakama's live ranks, which break ties by who reached the score first. Rewards rank equal scores together, so a tied player's reward rank can be better than their live rank. |
-| `pending_rewards` | Unclaimed rewards from ended seasons, newest first, at most 100. Pass a `reward_id` to `season_claim`. |
+| `pending_rewards` | Unclaimed rewards from ended seasons, newest first, at most 100. Pass a `reward_id` to `season_claim`. The server reads at most 5,000 of a player's rewards, oldest first; a player with more sees the newest of those until some are claimed, and the Nakama log warns. Nothing is lost. |
 
 `rank` can be `null` (here and in `season_submit`) for a moment after a server restart, while Nakama rebuilds its rank cache.
 

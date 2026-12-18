@@ -1,3 +1,4 @@
+import * as configModule from '../src/config';
 import { getConfig } from '../src/config';
 import { Code } from '../src/errors';
 import { ensureLeaderboards } from '../src/leaderboard';
@@ -98,6 +99,42 @@ describe('takeSubmitSlot', () => {
     const zero = { ...config, submit: { ...config.submit, min_interval_ms: 0 } };
     takeSubmitSlot(nk.asNk(), 'u1', 1000, zero);
     expect(() => takeSubmitSlot(nk.asNk(), 'u1', 1000, zero)).not.toThrow();
+  });
+
+  it('with interval 0, never touches the slot, so concurrent submits cannot refuse each other', () => {
+    const nk = setup();
+    const zero = { ...config, submit: { ...config.submit, min_interval_ms: 0 } };
+    takeSubmitSlot(nk.asNk(), 'u1', 1000, config); // a slot left from an earlier config
+    const before = nk.storage.get(RATE_LIMIT_COLLECTION + '/' + RATE_LIMIT_KEY + '/u1');
+    nk.storageWriteError = new Error('version check failed'); // what a racing submit would cause
+    nk.calls = [];
+    expect(() => takeSubmitSlot(nk.asNk(), 'u1', 1000, zero)).not.toThrow();
+    expect(nk.calls).toEqual([]);
+    expect(nk.storage.get(RATE_LIMIT_COLLECTION + '/' + RATE_LIMIT_KEY + '/u1')).toBe(before);
+  });
+
+  it('with interval 0, a whole submit makes no rate-limit storage calls', () => {
+    const nk = setup();
+    const spy = jest.spyOn(configModule, 'getConfig').mockReturnValue({ ...config, submit: { ...config.submit, min_interval_ms: 0 } });
+    try {
+      nk.calls = [];
+      expect(submit(nk, player('a'), 10).score).toBe(10);
+      expect(submit(nk, player('a'), 10).score).toBe(20);
+      expect(nk.calls).toEqual(['leaderboardRecordWrite', 'leaderboardRecordWrite']);
+    } finally {
+      spy.mockRestore();
+    }
+    // Back to the default 1,000 ms: the next submit at once is refused.
+    submit(nk, player('b'), 10);
+    expectRpcError(() => submit(nk, player('b'), 10), Code.RESOURCE_EXHAUSTED);
+  });
+
+  it('with interval 1, still refuses a second submit in the same millisecond', () => {
+    const nk = setup();
+    const one = { ...config, submit: { ...config.submit, min_interval_ms: 1 } };
+    takeSubmitSlot(nk.asNk(), 'u1', 1000, one);
+    expectRpcError(() => takeSubmitSlot(nk.asNk(), 'u1', 1000, one), Code.RESOURCE_EXHAUSTED);
+    expect(() => takeSubmitSlot(nk.asNk(), 'u1', 1001, one)).not.toThrow();
   });
 
   it('rejects when a concurrent first submit created the slot first', () => {

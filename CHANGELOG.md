@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+Addon:
+- `submit_score(amount)`, the same call as `submit_gold`, for games whose score isn't gold. Method arguments stay untyped on purpose: a typed `int` would turn 5.7 into 5 without a word, and a wrong type would stop the script instead of returning code 3. The docs now give each argument's type.
+- Panel: every string the player sees goes through `tr()`, once (the panel turns off Godot's auto-translate on text it has already translated), and a translation with the wrong number of `%s` falls back to English with a warning instead of stopping the panel. A `title` export shows a name such as "Weekly Gold" instead of the leaderboard id, in the header and on the current season's reward rows. Reward rows now show the date their season ended, such as "Rank 3 in Weekly Gold (2026-12-14): 300 gold", so past weeks can be told apart. A missing season id shows "Season" rather than "<null>".
+- Panel layout, which may change how it looks in your game: pending rewards scroll, and the panel fits a 320 × 568 portrait screen (long names are cut short with an ellipsis, rows wrap). Its minimum size is now 320 × 480 (was 440 × 560), and the top list's minimum height 120 (was 160). `PendingList` moved into a new `PendingScroll` node: `%PendingList` still works, but the path `Margin/Root/PendingList` is now `Margin/Root/PendingScroll/PendingList`.
+- Docs: one account of session refresh (the Nakama client's `rpc_async` never refreshes, so the kit does), and a note that a submit briefly turns off `auto_retry` on the shared client.
+
+Server:
+- `submit.min_interval_ms: 0` now turns the rate limit off completely. Before, concurrent submits could still refuse each other with code 8, and every submit wrote a rate-limit record.
+- `season_info` logs a warning, on each call, when a player has 5,000 or more unclaimed rewards, the most it reads; the player sees older rewards until some are claimed. Nothing is lost. Documented in the API reference and Known limits.
+
+Docs:
+- Known limits: measured settlement times (100,000 players in about 9 seconds) and the startup delay after downtime.
+- Godot guide: a Web exports section (tested in Chromium), covering threads, CORS, proxies, https and the device id.
+- Contributor sections (tests, addon and demo development, layout) moved from the README to CONTRIBUTING.md.
+
 ## 0.1.4 - 2026-12-17
 
 Server fix release: rebuild the server module to get it. The addon's code is unchanged from 0.1.3.

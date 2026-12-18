@@ -33,7 +33,7 @@ Make the switch just after a reset, and first confirm the old leaderboard's last
 | --- | --- | --- | --- |
 | `min_gold` | 1 | 1 to 1,000,000 | Smallest amount one `season_submit` accepts. |
 | `max_gold` | 50 | 1 to 1,000,000; at least `min_gold` | Largest amount one `season_submit` accepts. Set it to the most a player can honestly earn in one round. |
-| `min_interval_ms` | 1000 | 0 to 60,000 | Minimum time between one player's accepted submits. Set it near your shortest possible round. 0 turns the limit off. |
+| `min_interval_ms` | 1000 | 0 to 60,000 | Minimum time between one player's accepted submits. Set it near your shortest possible round. 0 turns the limit off completely: submits are never refused for timing, and no rate-limit record is kept. |
 
 Together these cap how fast one player's score can grow: at most `max_gold` per `min_interval_ms`.
 

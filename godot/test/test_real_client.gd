@@ -34,3 +34,17 @@ func test_claims_keep_retries():
 	kit.claim_daily()
 	assert_eq(_pending_retries(client), [client.auto_retry_count])
 	await wait_seconds(4)
+
+
+func test_a_request_started_in_the_same_frame_as_a_submit_has_no_retries():
+	# Documented in the addon README: auto_retry is off until the end of the submit's frame.
+	var client = Nakama.create_client("defaultkey", "127.0.0.1", 7999, "http")
+	client.timeout = 1
+	var kit := SeasonKitClient.new(client, NakamaSession.new())
+	kit.submit_gold(5)
+	kit.claim_daily()
+	assert_eq(_pending_retries(client), [0, 0])
+	await wait_seconds(1.5)
+	await wait_process_frames(2)
+	assert_true(client.auto_retry)
+	await wait_seconds(4)

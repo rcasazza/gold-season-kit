@@ -41,6 +41,16 @@ func test_submit_gold_sends_amount_without_retries():
 	assert_signal_emitted(sc, "score_submitted")
 
 
+func test_submit_score_is_the_same_call_as_submit_gold():
+	fake.queue("season_submit", Fakes.ok({"score": 7, "rank": 2, "season_id": "s", "ends_at": 1}))
+	var r := await sc.submit_score(7)
+	assert_eq(int(r.score), 7)
+	assert_eq(fake.calls[0].id, "season_submit")
+	assert_eq(JSON.parse_string(fake.calls[0].payload), {"gold": 7.0})
+	assert_false(fake.calls[0].auto_retry, "submit_score must not be retried either")
+	assert_signal_emitted(sc, "score_submitted")
+
+
 func test_claim_reward_sends_id_with_retries():
 	fake.queue("season_claim", Fakes.ok({"reward_id": "s:1", "granted": 500, "currency": "gold", "balance": 500}))
 	var r := await sc.claim_reward("s:1")
@@ -131,10 +141,26 @@ func test_missing_result_is_unexpected():
 # --- negative: local argument checks (no request sent)
 
 func test_submit_rejects_non_int():
-	for value in [5.0, "5", null, [5]]:
+	for value in [5.0, 5.7, "5", null, [5], {"gold": 5}]:
 		var r := await sc.submit_gold(value)
 		assert_eq(int(r.code), 3, str(value))
 	assert_eq(fake.calls.size(), 0)
+
+
+func test_submit_score_rejects_what_submit_gold_rejects():
+	for value in [5.7, "5", null]:
+		var r := await sc.submit_score(value)
+		assert_eq(int(r.code), 3, str(value))
+		assert_eq(r.error, "gold must be an integer")
+	assert_eq(fake.calls.size(), 0)
+	assert_signal_emit_count(sc, "request_failed", 3)
+	assert_signal_not_emitted(sc, "score_submitted")
+
+
+func test_submit_score_network_failure_is_uncertain():
+	fake.queue("season_submit", Fakes.network_down())
+	var r := await sc.submit_score(5)
+	assert_true(r.get("uncertain", false))
 
 
 func test_submit_boundaries_reach_the_server():

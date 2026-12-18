@@ -91,7 +91,7 @@ func test_top_count_is_limited():
 func test_claim_disables_button_then_refreshes():
 	fake.defaults["season_info"] = Fakes.ok(Fakes.season({"pending_rewards": [Fakes.reward("s:1", 500), Fakes.reward("s:2", 75)]}))
 	await _setup_and_wait()
-	assert_eq(_texts(panel.get_node("%PendingList")), ["Rank 1 in gold_season_v1: 500 gold", "Rank 1 in gold_season_v1: 75 gold"])
+	assert_eq(_texts(panel.get_node("%PendingList")), ["Rank 1 in gold_season_v1 (2026-12-17): 500 gold", "Rank 1 in gold_season_v1 (2026-12-17): 75 gold"])
 	fake.hold = true
 	fake.queue("season_claim", Fakes.ok({"reward_id": "s:1", "granted": 500, "currency": "gold", "balance": 500}))
 	_claim_button(0).pressed.emit()
@@ -107,7 +107,7 @@ func test_claim_disables_button_then_refreshes():
 	fake.release.emit()
 	await wait_process_frames(4)
 	assert_eq(panel.get_node("%Status").text, "+500 gold (balance 500)")
-	assert_eq(_texts(panel.get_node("%PendingList")), ["Rank 1 in gold_season_v1: 75 gold"])
+	assert_eq(_texts(panel.get_node("%PendingList")), ["Rank 1 in gold_season_v1 (2026-12-17): 75 gold"])
 
 
 func test_claim_error_shows_message_and_reenables():
@@ -304,3 +304,184 @@ func test_ignores_in_progress_errors():
 	await _setup_and_wait()
 	panel._on_request_error("season_claim", "x", {"error": "Request already in progress", "code": 10})
 	assert_eq(panel.get_node("%Status").text, "")
+
+
+# --- title export
+
+func test_title_replaces_the_leaderboard_id():
+	panel.title = "Weekly Gold"
+	fake.defaults["season_info"] = Fakes.ok(Fakes.season({"pending_rewards": [Fakes.reward()]}))
+	await _setup_and_wait()
+	assert_eq(panel.get_node("%SeasonName").text, "Weekly Gold")
+	assert_eq(_texts(panel.get_node("%PendingList")), ["Rank 1 in Weekly Gold (2026-12-17): 500 gold"])
+
+
+func test_setting_the_title_later_redraws():
+	await _setup_and_wait()
+	assert_eq(panel.get_node("%SeasonName").text, "gold_season_v1")
+	panel.title = "Weekly Gold"
+	assert_eq(panel.get_node("%SeasonName").text, "Weekly Gold")
+	panel.title = ""
+	assert_eq(panel.get_node("%SeasonName").text, "gold_season_v1", "an empty title shows the id again")
+
+
+func test_title_before_data_and_without_a_season_id():
+	assert_eq(panel.get_node("%SeasonName").text, "Season")
+	panel.title = "Weekly Gold"
+	assert_eq(panel.get_node("%SeasonName").text, "Weekly Gold")
+	panel.title = ""
+	fake.defaults["season_info"] = Fakes.ok(Fakes.season({"season_id": null}))
+	await _setup_and_wait()
+	assert_eq(panel.get_node("%SeasonName").text, "Season", "a null id never shows as <null>")
+	fake.defaults["season_info"] = Fakes.ok(Fakes.season({"season_id": ""}))
+	panel.refresh()
+	await wait_process_frames(3)
+	assert_eq(panel.get_node("%SeasonName").text, "Season")
+
+
+# --- translations
+
+func _with_translation(messages: Dictionary) -> Translation:
+	var t := Translation.new()
+	t.locale = "xx"
+	for key in messages:
+		t.add_message(key, messages[key])
+	TranslationServer.add_translation(t)
+	TranslationServer.set_locale("xx")
+	return t
+
+
+func _drop_translation(t: Translation, previous: String) -> void:
+	TranslationServer.remove_translation(t)
+	TranslationServer.set_locale(previous)
+
+
+func test_strings_go_through_tr():
+	var previous := TranslationServer.get_locale()
+	var t := _with_translation({
+		"You: rank %s, score %s": "Du: Platz %s, Punkte %s",
+		"Claim day %s: +%s %s": "Tag %s holen: +%s %s",
+		"Rank %s in %s (%s): %s %s": "Platz %s in %s (%s): %s %s",
+		"Claim": "Holen",
+		"Ends in %s": "Endet in %s",
+		"Can't reach the server": "Server nicht erreichbar",
+	})
+	fake.defaults["season_info"] = Fakes.ok(Fakes.season({"pending_rewards": [Fakes.reward()]}))
+	await _setup_and_wait()
+	assert_eq(panel.get_node("%MyRank").text, "Du: Platz 2, Punkte 30")
+	assert_eq(panel.get_node("%DailyButton").text, "Tag 3 holen: +20 gold")
+	assert_eq(_texts(panel.get_node("%PendingList")), ["Platz 1 in gold_season_v1 (2026-12-17): 500 gold"])
+	assert_eq(_claim_button().text, "Holen")
+	assert_string_starts_with(panel.get_node("%Countdown").text, "Endet in ")
+	fake.defaults["season_info"] = Fakes.network_down()
+	fake.defaults["daily_status"] = Fakes.network_down()
+	panel.refresh()
+	await wait_process_frames(3)
+	assert_eq(panel.get_node("%Status").text, "Server nicht erreichbar", "client messages are translated too")
+	_drop_translation(t, previous)
+
+
+func test_untranslated_server_messages_show_as_sent():
+	fake.queue("season_claim", Fakes.err("reward not found", 404, 5))
+	fake.defaults["season_info"] = Fakes.ok(Fakes.season({"pending_rewards": [Fakes.reward()]}))
+	await _setup_and_wait()
+	_claim_button().pressed.emit()
+	await wait_process_frames(3)
+	assert_eq(panel.get_node("%Status").text, "reward not found")
+
+
+# --- small screens
+
+func _long_name() -> String:
+	return "W".repeat(128)
+
+
+func test_fits_a_phone_portrait_screen_with_long_text():
+	var rewards := []
+	for i in 30:
+		rewards.append(Fakes.reward("gold_season_v1:%d" % (1797465600 + i * 604800), 999999))
+	panel.title = "A season title far too long to fit on one line of a phone"
+	fake.defaults["season_info"] = Fakes.ok(Fakes.season({
+		"top": [{"rank": 1, "user_id": "u1", "username": _long_name(), "score": 999999999}],
+		"pending_rewards": rewards,
+	}))
+	await _setup_and_wait()
+	var min_size := panel.get_combined_minimum_size()
+	assert_lte(min_size.x, 320.0, "width with a 128-character name")
+	# 320 x 568 is the smallest common portrait phone screen (iPhone SE, 1st generation).
+	assert_lte(min_size.y, 568.0, "height with 30 rewards")
+	assert_eq(panel.get_node("%PendingList").get_parent().get_class(), "ScrollContainer")
+	assert_eq(panel.get_node("%PendingList").get_child_count(), 30, "every reward is listed, inside the scroll")
+	var row: Label = panel.get_node("%TopList").get_child(0)
+	assert_eq(row.text_overrun_behavior, TextServer.OVERRUN_TRIM_ELLIPSIS)
+	assert_string_contains(row.text, _long_name(), false)
+
+
+func test_rewards_scroll_instead_of_pushing_the_daily_button_off_screen():
+	var few: Vector2
+	fake.defaults["season_info"] = Fakes.ok(Fakes.season({"pending_rewards": [Fakes.reward()]}))
+	await _setup_and_wait()
+	few = panel.get_combined_minimum_size()
+	var many := []
+	for i in 50:
+		many.append(Fakes.reward("gold_season_v1:%d" % (1797465600 + i), 10))
+	fake.defaults["season_info"] = Fakes.ok(Fakes.season({"pending_rewards": many}))
+	panel.refresh()
+	await wait_process_frames(3)
+	assert_eq(panel.get_node("%PendingList").get_child_count(), 50)
+	assert_eq(panel.get_combined_minimum_size(), few, "50 rewards need no more room than 1")
+
+
+# --- review follow-ups
+
+func test_title_names_only_the_current_seasons_rewards_and_rows_show_their_end_date():
+	panel.title = "Weekly Gold"
+	var old_week := Fakes.reward("gold_season_v1:1796860800", 300)
+	old_week.ends_at = 1796860800
+	var other_board := Fakes.reward("gold_season_old:1796256000", 75)
+	other_board.season_id = "gold_season_old"
+	other_board.ends_at = 1796256000
+	var no_date := Fakes.reward("gold_season_v1:x", 25)
+	no_date.ends_at = null
+	fake.defaults["season_info"] = Fakes.ok(Fakes.season({"pending_rewards": [Fakes.reward(), old_week, other_board, no_date]}))
+	await _setup_and_wait()
+	assert_eq(_texts(panel.get_node("%PendingList")), [
+		"Rank 1 in Weekly Gold (2026-12-17): 500 gold",
+		"Rank 1 in Weekly Gold (2026-12-10): 300 gold",
+		"Rank 1 in gold_season_old (2026-12-03): 75 gold",
+		"Rank 1 in Weekly Gold (–): 25 gold",
+	])
+
+
+func test_a_translation_with_wrong_placeholders_falls_back_instead_of_breaking():
+	var previous := TranslationServer.get_locale()
+	var t := _with_translation({
+		"You: rank %s, score %s": "Du: Platz %s",
+		"Rank %s in %s (%s): %s %s": "Platz %s %s %s %s %s %s",
+		"Claim day %s: +%s %s": "Tag holen",
+		"No scores yet": "Noch keine Punkte",
+	})
+	fake.defaults["season_info"] = Fakes.ok(Fakes.season({"top": [], "pending_rewards": [Fakes.reward()]}))
+	await _setup_and_wait()
+	assert_eq(panel.get_node("%MyRank").text, "You: rank 2, score 30", "too few placeholders: original")
+	assert_eq(_texts(panel.get_node("%PendingList")), ["Rank 1 in gold_season_v1 (2026-12-17): 500 gold"], "too many: original")
+	assert_eq(panel.get_node("%DailyButton").text, "Claim day 3: +20 gold", "none: original")
+	assert_eq(_texts(panel.get_node("%TopList")), ["Noch keine Punkte"], "good translations still apply")
+	assert_string_starts_with(panel.get_node("%DailyLabel").text, "Daily streak: day 2 (ends in ")
+	_drop_translation(t, previous)
+
+
+func test_text_is_translated_once_not_twice():
+	var previous := TranslationServer.get_locale()
+	# If Godot's auto-translate also ran, "Saison" would become "TWICE".
+	var t := _with_translation({"Weekly Gold": "Saison", "Claim": "Holen", "No scores yet": "Leer", "Saison": "TWICE", "Holen": "TWICE", "Leer": "TWICE"})
+	panel.title = "Weekly Gold"
+	fake.defaults["season_info"] = Fakes.ok(Fakes.season({"top": [], "pending_rewards": [Fakes.reward()]}))
+	await _setup_and_wait()
+	await wait_process_frames(2)
+	assert_eq(panel.get_node("%SeasonName").text, "Saison")
+	assert_eq(_claim_button().text, "Holen")
+	for node in [panel.get_node("%SeasonName"), _claim_button(), panel.get_node("%TopList").get_child(0), panel.get_node("%PendingList").get_child(0).get_child(0)]:
+		assert_eq(node.auto_translate_mode, Node.AUTO_TRANSLATE_MODE_DISABLED, str(node.name))
+	_drop_translation(t, previous)
+

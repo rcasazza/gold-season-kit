@@ -11,8 +11,15 @@ extends RefCounted
 ##     if info.has("error"):
 ##         print(info.error)
 ##
-## Tested with the Nakama Godot client v3.4.0 on Godot 4.7.2. The client and session are
-## untyped so the class loads (and can be tested) without the Nakama addon.
+## Tested with the Nakama Godot client v3.4.0 on Godot 4.7.2 and 4.8. The client and session
+## are untyped so the class loads (and can be tested) without the Nakama addon. Method
+## arguments are untyped on purpose: a typed int would turn 5.7 gold into 5 without a word,
+## and a wrong type would stop the script instead of returning code 3.
+##
+## Sessions: the Nakama client's rpc_async never refreshes a session, so this class does.
+## Before each request it refreshes a session that expires within REFRESH_MARGIN_SEC, and
+## after a 401 it refreshes once and retries; either way session_refreshed fires with the
+## new session.
 
 signal season_updated(data: Dictionary)
 signal score_submitted(data: Dictionary)
@@ -77,16 +84,22 @@ func get_daily() -> Dictionary:
 	return await _read("daily_status", daily_updated)
 
 
-## season_submit: adds gold to the player's season score. Returns score, rank, season_id,
-## ends_at. Never retried automatically (a retry could count the gold twice); a network
-## failure returns "uncertain": true.
+## season_submit: adds `amount` (an int) to the player's season score. Returns score, rank,
+## season_id, ends_at. Never retried automatically (a retry could count the gold twice); a
+## network failure returns "uncertain": true. While the request starts, the shared client's
+## auto_retry is switched off, and it is switched back on at the end of that frame.
 func submit_gold(amount) -> Dictionary:
 	if typeof(amount) != TYPE_INT:
 		return _fail("season_submit", "", _error("gold must be an integer", CODE_INVALID_ARGUMENT, 0))
 	return await _write("season_submit", "", {"gold": amount}, score_submitted, false)
 
 
-## season_claim: pays one pending season reward. Returns reward_id, granted, currency,
+## The same as submit_gold, for games whose score isn't gold.
+func submit_score(amount) -> Dictionary:
+	return await submit_gold(amount)
+
+
+## season_claim: pays one pending season reward, by `reward_id` (a String). Returns reward_id, granted, currency,
 ## balance (balance may be null).
 func claim_reward(reward_id) -> Dictionary:
 	if typeof(reward_id) != TYPE_STRING or reward_id == "":

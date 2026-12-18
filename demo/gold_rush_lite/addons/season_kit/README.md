@@ -54,6 +54,7 @@ For a real game, use the guide's `Backend` autoload instead. It shares one login
 | --- | --- | --- |
 | `get_season()` | `season_info` | `season_updated(data)` |
 | `submit_gold(amount)` | `season_submit` | `score_submitted(data)` |
+| `submit_score(amount)` | `season_submit` (the same call, for games whose score isn't gold) | `score_submitted(data)` |
 | `claim_reward(reward_id)` | `season_claim` | `reward_claimed(data)` |
 | `get_daily()` | `daily_status` | `daily_updated(data)` |
 | `claim_daily()` | `daily_claim` | `daily_claimed(data)` |
@@ -74,8 +75,10 @@ For a real game, use the guide's `Backend` autoload instead. It shares one login
 **Data:** each success Dictionary is the RPC's JSON response; the [server API reference](https://github.com/rcasazza/gold-season-kit/blob/main/docs/api.md) lists every field. JSON numbers arrive as floats, so use `int()` to read them, after checking for `null`: `rank`, `me`, `starts_at`, `balance` and `streak_expires_at` can be `null`, and `int(null)` is an error.
 
 **Sessions:**
-- The client refreshes a session that is about to expire and fires `session_refreshed(session)` with the new one.
+- The Nakama client's `rpc_async` never refreshes a session, so the kit does: before a request, if the session expires within a minute, it refreshes it and fires `session_refreshed(session)` with the new one. Keep that session for your own Nakama calls.
 - On a 401 it refreshes once and retries. If that fails, the request returns code 16 and `session_expired` fires: log in again.
+
+**Web exports:** tested in a Godot 4.7.2 web export (single-threaded) in Chromium. Nakama allows calls from any origin; a proxy in front of it must pass `OPTIONS` requests and the `Authorization` header through. See [Web exports](https://github.com/rcasazza/gold-season-kit/blob/main/docs/godot-guide.md#web-exports) in the guide.
 
 **Server time:**
 - `server_now()` is the server's clock, so countdowns stay right on devices with a wrong clock.
@@ -84,19 +87,25 @@ For a real game, use the guide's `Backend` autoload instead. It shares one login
 
 **Notes:**
 - `submit_gold` is never retried automatically, because a retry could count the gold twice. If the network fails, the result has `"uncertain": true`: refresh and check the score.
+- To do that, the kit switches off `auto_retry` on the Nakama client you passed in while a submit starts, and back on at the end of that frame. Another request started in that same frame also goes without retries.
+- Arguments are untyped on purpose: a wrong type returns code 3 instead of stopping the script, and `5.7` is refused rather than rounded to 5.
 - Claims are retried. If a retried claim was already paid, it returns code 6, and the panel then refreshes quietly.
 
 ## SeasonKitPanel
 
 What it does:
-- Shows the season id and a countdown to the reset.
+- Shows the season's name and a countdown to the reset. Set `title` (for example `"Weekly Gold"`) to show that instead of the leaderboard id.
 - Shows the top 20 (set `top_count_shown` to change it) and the player's rank.
-- Lists pending rewards with Claim buttons, and has a daily reward button.
+- Lists pending rewards with Claim buttons (the list scrolls), and has a daily reward button.
 - Refreshes when shown, after every claim or submit, and just after the season resets.
 - Disables a Claim button while its request runs.
 - Keeps working when the server is down: errors appear in the status line, and Refresh retries.
 
 Restyling: set `theme` on the panel or a parent. It uses only built-in Controls.
+
+Translating: every string the player sees goes through `tr()`, so your project's translations apply. Strings with numbers are translated as format strings, such as `"Rank %s in %s (%s): %s %s"` and `"Ends in %s"`; keep the same number of `%s` (a translation that doesn't is ignored, with a warning). Error messages are translated as they arrive, such as `"Can't reach the server"`, and so is `title`.
+
+Small screens: the panel fits a 320 × 568 portrait screen in the default theme. Long player names are cut short with an ellipsis, and the top list and rewards scroll.
 
 Freeing the panel while a request is running is safe.
 

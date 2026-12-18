@@ -334,6 +334,51 @@ describe('pendingRewards and season_info', () => {
     expect(list[0].ends_at).toBe(1000004999);
   });
 
+  it('reports when the list was cut off, and only then', () => {
+    const cut = (count: number) => {
+      const nk = new FakeNakama();
+      many(nk, count);
+      let calls = 0;
+      pendingRewards(nk.asNk(), 'a', () => calls++);
+      return calls;
+    };
+    expect(cut(5100)).toBe(1);
+    expect(cut(5001)).toBe(1);
+    expect(cut(5000)).toBe(0);
+    expect(cut(650)).toBe(0);
+    expect(cut(0)).toBe(0);
+  });
+
+  it('loses nothing past 5,000: claiming the shown rewards brings the newest into view', () => {
+    const nk = new FakeNakama();
+    many(nk, 5100);
+    const first = pendingRewards(nk.asNk(), 'a');
+    expect(first.map((r) => r.ends_at)).toEqual(Array.from({ length: 100 }, (_, i) => 1000004999 - i));
+    for (const r of first) nk.storage.delete(nk.sk(REWARDS_COLLECTION, r.reward_id, 'a')); // what claims do
+    const next = pendingRewards(nk.asNk(), 'a');
+    expect(next[0].ends_at).toBe(1000005099);
+    expect(next[99].ends_at).toBe(1000005000);
+  });
+
+  it('season_info logs a warning when the list was cut off', () => {
+    const nk = new FakeNakama();
+    ensureLeaderboards(nk.asNk(), makeLogger(), config, {});
+    many(nk, 5001);
+    const logger = makeLogger();
+    const info = JSON.parse(seasonInfoRpc(player('a'), logger, nk.asNk(), ''));
+    expect(info.pending_rewards).toHaveLength(100);
+    expect(logger.lines).toEqual(['player a has at least 5000 unclaimed rewards; season_info lists the newest of the oldest 5000 until some are claimed']);
+  });
+
+  it('season_info logs nothing for a normal list', () => {
+    const nk = new FakeNakama();
+    ensureLeaderboards(nk.asNk(), makeLogger(), config, {});
+    many(nk, 3);
+    const logger = makeLogger();
+    seasonInfoRpc(player('a'), logger, nk.asNk(), '');
+    expect(logger.lines).toEqual([]);
+  });
+
   it('copes with a list result that has no objects', () => {
     const nk = new FakeNakama();
     nk.storageList = () => ({}) as nkruntime.StorageObjectList;

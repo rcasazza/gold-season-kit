@@ -9,6 +9,8 @@ import { CLAIMS_COLLECTION, Payout, payoutFor, RESULTS_COLLECTION, RETRY_COLLECT
 export const MAX_PENDING_PAGES = 50;
 export const PENDING_PAGE_SIZE = 100;
 export const MAX_PENDING_SHOWN = 100;
+// The most rewards pendingRewards reads for one player.
+export const MAX_PENDING_READ = MAX_PENDING_PAGES * PENDING_PAGE_SIZE;
 // Attempts to pay a reward that settlement re-runs keep rewriting; then the player is asked to retry.
 const CLAIM_ATTEMPTS = 3;
 // A claim retries a season's settlement only once the normal run has had this long (seconds
@@ -235,8 +237,10 @@ export interface PendingReward {
 // The caller's unclaimed rewards, newest first, at most MAX_PENDING_SHOWN. Claims delete the
 // reward object; rewards that still have a claim record (left over from a settlement re-run)
 // are filtered out. storageList returns keys oldest first, so all pages are read (up to
-// MAX_PENDING_PAGES) before taking the newest.
-export function pendingRewards(nk: nkruntime.Nakama, userId: string): PendingReward[] {
+// MAX_PENDING_PAGES) before taking the newest. A player with more than MAX_PENDING_READ
+// rewards sees the newest of the oldest MAX_PENDING_READ; nothing is lost, and claiming
+// those brings the rest into view. onTruncated is called when that happens.
+export function pendingRewards(nk: nkruntime.Nakama, userId: string, onTruncated?: () => void): PendingReward[] {
   const all: PendingReward[] = [];
   let cursor: string | undefined = undefined;
   for (let page = 0; page < MAX_PENDING_PAGES; page++) {
@@ -258,6 +262,9 @@ export function pendingRewards(nk: nkruntime.Nakama, userId: string): PendingRew
     if (!cursor) {
       break;
     }
+  }
+  if (cursor && onTruncated) {
+    onTruncated();
   }
   all.sort((a, b) => b.ends_at - a.ends_at);
   const newest = all.slice(0, MAX_PENDING_SHOWN);
