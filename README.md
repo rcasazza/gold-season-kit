@@ -22,7 +22,7 @@ Free, open-source weekly seasons, rank rewards and daily login streaks for Godot
 
 Apache-2.0. A Nakama server module in TypeScript, a Godot 4 addon and a small demo game ([see it play](#demo-gold-rush-lite)). Nakama is a trademark of Heroic Labs; this project is not affiliated with Heroic Labs.
 
-Written largely with Claude Code (an AI coding assistant) under the maintainer's direction, then reviewed and tested; the [design notes](docs/design/) record each step's reviews and test results.
+Written largely with Claude Code (an AI coding assistant) under the maintainer's direction, then reviewed and tested; the [CHANGELOG](CHANGELOG.md) and [design notes](docs/design/) describe what changed and how it was checked.
 
 ## Quick start (about 15 minutes)
 
