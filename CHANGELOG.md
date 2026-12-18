@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Godot guide: a new step 3, "Set the player's name", so leaderboards show a chosen name instead of Nakama's random one. `backend.gd` gains `set_player_name()`, which logs in again so new scores carry the new name. Later steps are renumbered.
+- README: a "Why not something else?" section comparing the kit with Nakama's own tournaments, Hiro, Talo and hosted services such as LootLocker.
 
 ## 0.1.2 - 2026-12-17
 
