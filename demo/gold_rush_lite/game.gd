@@ -125,8 +125,9 @@ func server_label() -> String:
 
 func make_client() -> void:
 	# Fail fast enough for a demo: 3 s per attempt, 2 attempts. The timeout must be passed
-	# here; it lives on the shared HTTP adapter, not on the client.
-	client = Nakama.create_client(settings.server_key, settings.host, settings.port, settings.scheme, 3)
+	# here; it lives on the shared HTTP adapter, not on the client. Log only errors: at its
+	# default level the Nakama client prints every request, including the session token.
+	client = Nakama.create_client(settings.server_key, settings.host, settings.port, settings.scheme, 3, NakamaLogger.LOG_LEVEL.ERROR)
 	client.auto_retry_count = 2
 
 

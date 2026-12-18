@@ -139,3 +139,13 @@ func test_run_skips_a_target_that_left_the_tree():
 	await wait_process_frames(3)
 	assert_eq(sink.got, [])
 	sink.free()
+
+
+func test_make_client_logs_errors_only():
+	# At the Nakama client's default level (DEBUG) it prints every request, session token included.
+	var old_client = Game.client
+	Nakama.logger._level = NakamaLogger.LOG_LEVEL.DEBUG
+	Game.make_client()
+	assert_eq(Nakama.logger._level, NakamaLogger.LOG_LEVEL.ERROR)
+	assert_eq(Game.client.auto_retry_count, 2)
+	Game.client = old_client
