@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.3 - 2026-12-17
+
+Docs and demo release. The server module and the addon's code are unchanged from 0.1.2; only the version number and the addon's README differ.
 
 - Godot guide: a new step 3, "Set the player's name", so leaderboards show a chosen name instead of Nakama's random one. `backend.gd` gains `set_player_name()`, which logs in again so new scores carry the new name. Later steps are renumbered.
 - README: a "How it compares" section on Nakama's own tournaments, Hiro, Talo and hosted services such as LootLocker.
