@@ -14,17 +14,39 @@ Tested with **Godot 4.7.2 and 4.8** and the **Nakama Godot client v3.4.0**. GDSc
 
 For a step-by-step walkthrough with GDScript for login, sessions, player names, your own season UI, daily rewards, notifications and errors, see the [Godot guide](https://github.com/rcasazza/gold-season-kit/blob/main/docs/godot-guide.md).
 
-```gdscript
-var client := Nakama.create_client("defaultkey", "127.0.0.1", 7350, "http")
-var session := await client.authenticate_device_async(OS.get_unique_id())
-var kit := SeasonKitClient.new(client, session)
+A minimal scene script that logs in, submits a score and shows the season panel:
 
-await kit.submit_gold(12)                  # at the end of a round
-var panel: SeasonKitPanel = preload("res://addons/season_kit/season_panel.tscn").instantiate()
-add_child(panel)
-panel.setup(kit)                           # shows standings, rewards and the daily button
-kit.session_refreshed.connect(func(s): save_session(s))   # optional
+```gdscript
+extends Control
+
+const DEVICE_ID_FILE := "user://device_id"
+
+
+func _ready() -> void:
+	var client = Nakama.create_client("defaultkey", "127.0.0.1", 7350, "http")
+	var session: NakamaSession = await client.authenticate_device_async(_device_id(), null, true)
+	if session.is_exception():
+		push_error("login failed: %s" % session.get_exception().message)
+		return
+	var kit := SeasonKitClient.new(client, session)
+
+	await kit.submit_gold(12) # at the end of a round
+	var panel: SeasonKitPanel = preload("res://addons/season_kit/season_panel.tscn").instantiate()
+	add_child(panel)
+	panel.setup(kit) # shows standings, rewards and the daily button
+
+
+## A random id kept in user://, so each install is one player. (OS.get_unique_id()
+## doesn't work on Web.)
+func _device_id() -> String:
+	if FileAccess.file_exists(DEVICE_ID_FILE):
+		return FileAccess.get_file_as_string(DEVICE_ID_FILE).strip_edges()
+	var id := "dev-" + Crypto.new().generate_random_bytes(16).hex_encode()
+	FileAccess.open(DEVICE_ID_FILE, FileAccess.WRITE).store_string(id)
+	return id
 ```
+
+For a real game, use the guide's `Backend` autoload instead. It shares one login across scenes, logs in again when a session expires, and lets players choose a name.
 
 ## SeasonKitClient
 
@@ -52,8 +74,8 @@ kit.session_refreshed.connect(func(s): save_session(s))   # optional
 **Data:** each success Dictionary is the RPC's JSON response; the [server API reference](https://github.com/rcasazza/gold-season-kit/blob/main/docs/api.md) lists every field. JSON numbers arrive as floats, so use `int()` to read them, after checking for `null`: `rank`, `me`, `starts_at`, `balance` and `streak_expires_at` can be `null`, and `int(null)` is an error.
 
 **Sessions:**
-- The client refreshes a session that is about to expire and fires `session_refreshed(session)` so you can save it.
-- On a 401 it refreshes once and retries.
+- The client refreshes a session that is about to expire and fires `session_refreshed(session)` with the new one.
+- On a 401 it refreshes once and retries. If that fails, the request returns code 16 and `session_expired` fires: log in again.
 
 **Server time:**
 - `server_now()` is the server's clock, so countdowns stay right on devices with a wrong clock.
