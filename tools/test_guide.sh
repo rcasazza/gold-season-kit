@@ -44,7 +44,7 @@ awk -v out="$WORK" '
 
 # run_guide.gd tests exactly these; an example added to or dropped from the guide must be
 # added to or dropped from both lists.
-EXPECTED="backend.gd daily_button.gd error_toast.gd my_season_view.gd round_end.gd season_news.gd season_screen.gd title.gd wallet.gd"
+EXPECTED="backend.gd daily_button.gd error_toast.gd my_season_view.gd name_entry.gd round_end.gd season_news.gd season_screen.gd title.gd wallet.gd"
 for f in $EXPECTED; do
   [ -f "$WORK/$f" ] || { echo "error: docs/godot-guide.md has no example for res://$f" >&2; exit 1; }
 done

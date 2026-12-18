@@ -108,6 +108,36 @@ func _run() -> void:
 	if not _check(not dev.has("error"), "the server is in dev mode (%s)" % str(dev.get("error", "ok"))):
 		return
 
+	# --- 3. Set the player's name ---
+	var entry := _make("res://name_entry.gd", VBoxContainer.new(), {"Name": LineEdit.new(), "Status": Label.new()})
+	add_child(entry)
+	var name_field: LineEdit = entry.get_node("Name")
+	var name_status: Label = entry.get_node("Status")
+	var random_name: String = Backend.session.username
+	var saving := func(text: String) -> String:
+		name_status.text = ""
+		name_field.text_submitted.emit(text)
+		await _until(func(): return name_status.text not in ["", "Saving..."])
+		return name_status.text
+	_check(await saving.call("   ") == "Enter a name", "name_entry.gd refuses a blank name")
+	_check(await saving.call("x".repeat(129)) == "That name is too long", "set_player_name refuses a name over 128 bytes")
+	_check(Backend.session.username == random_name, "a refused name keeps the old one")
+	# Another player takes a name first.
+	var taken := "taken_%d" % (Time.get_ticks_usec() % 100000000)
+	var other: NakamaSession = await Backend.client.authenticate_device_async("dev-guide-other-%d" % Time.get_ticks_usec(), null, true)
+	var took = await Backend.client.update_account_async(other, taken)
+	if _check(not other.is_exception() and not took.is_exception(), "a second player takes a name"):
+		_check(await saving.call(taken) == "That name is taken", "name_entry.gd reports a taken name")
+		_check(Backend.session.username == random_name, "a taken name keeps the old one")
+	var my_name := "Guide Miner %d" % (Time.get_ticks_usec() % 100000000)
+	var token_before: String = Backend.session.token
+	await _wait(1.1) # a new token needs a new issue time
+	_check(await saving.call("  " + my_name + " ") == "Saved", "name_entry.gd saves a name, spaces trimmed")
+	_check(Backend.session.username == my_name and Backend.session.token != token_before, "set_player_name logs in again with the new name")
+	_check(Backend.session.user_id == user_id and kit.session == Backend.session, "the player and the kit's session carry over")
+	_check(name_field.editable, "name_entry.gd lets the player edit again")
+	entry.queue_free()
+
 	# --- Handling errors: error_toast.gd ---
 	var toast := _make("res://error_toast.gd", Label.new())
 	add_child(toast)
@@ -119,22 +149,26 @@ func _run() -> void:
 	await _wait(1.5)
 	_check(toast.visible and toast.text != str(bad.error), "error_toast.gd keeps a newer message up for its own 3 s")
 
-	# --- 3. Submit a score ---
+	# --- 4. Submit a score ---
 	var round_end := _make("res://round_end.gd", Node.new())
 	add_child(round_end)
 	var got := {}
 	round_end.rank_changed.connect(func(t): got["rank"] = t)
 	await round_end.finish_round(7)
 	_check(str(got.get("rank", "")).begins_with("Rank #"), "round_end.gd submits and reports the rank (%s)" % str(got.get("rank", "nothing")))
-	var submitted_ends_at := int((await kit.get_season()).ends_at)
+	var after_submit := await kit.get_season()
+	var submitted_ends_at := int(after_submit.ends_at)
+	var own = await Backend.client.list_leaderboard_records_async(Backend.session, str(after_submit.season_id), [user_id], null, 1)
+	var own_name: String = own.owner_records[0].username if not own.is_exception() and own.owner_records.size() == 1 else "(no record)"
+	_check(own_name == my_name, "the leaderboard shows the chosen name (%s)" % own_name)
 
-	# --- 4. The ready-made panel ---
+	# --- 5. The ready-made panel ---
 	var screen := _make("res://season_screen.gd", Control.new())
 	add_child(screen)
 	_check(screen.get_children().any(func(c): return c is SeasonKitPanel), "season_screen.gd adds a SeasonKitPanel")
 	screen.queue_free()
 
-	# --- 5. Your own UI ---
+	# --- 6. Your own UI ---
 	var gone := _make("res://my_season_view.gd", VBoxContainer.new())
 	add_child(gone)
 	gone.queue_free() # freed while its request runs: must not error
@@ -143,7 +177,7 @@ func _run() -> void:
 	_check(await _until(func(): return _labels(view, "Your rank: #")), "my_season_view.gd shows the player's rank")
 	_check(_labels(view, "Season ends in "), "my_season_view.gd shows the countdown")
 
-	# --- 6. Daily rewards ---
+	# --- 7. Daily rewards ---
 	_check(not (await _dev({"days": 0, "reset_state": true})).has("error"), "dev reset of the daily streak")
 	var daily := _make("res://daily_button.gd", Button.new())
 	add_child(daily)
@@ -151,7 +185,7 @@ func _run() -> void:
 	daily.pressed.emit()
 	_check(await _until(func(): return daily.disabled and daily.text.begins_with("Next reward in ")), "daily_button.gd claims it and shows the next time (%s)" % daily.text)
 
-	# --- 7. Balance ---
+	# --- 8. Balance ---
 	var gold: int = await load("res://wallet.gd").get_gold()
 	_check(gold >= 10, "wallet.gd reads the balance (%d)" % gold)
 

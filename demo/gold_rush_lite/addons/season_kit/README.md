@@ -12,7 +12,7 @@ Tested with **Godot 4.7.2 and 4.8** and the **Nakama Godot client v3.4.0**. GDSc
 
 ## Use
 
-For a step-by-step walkthrough with GDScript for login, sessions, your own season UI, daily rewards, notifications and errors, see the [Godot guide](https://github.com/rcasazza/gold-season-kit/blob/main/docs/godot-guide.md).
+For a step-by-step walkthrough with GDScript for login, sessions, player names, your own season UI, daily rewards, notifications and errors, see the [Godot guide](https://github.com/rcasazza/gold-season-kit/blob/main/docs/godot-guide.md).
 
 ```gdscript
 var client := Nakama.create_client("defaultkey", "127.0.0.1", 7350, "http")

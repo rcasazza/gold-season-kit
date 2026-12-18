@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Godot guide: a new step 3, "Set the player's name", so leaderboards show a chosen name instead of Nakama's random one. `backend.gd` gains `set_player_name()`, which logs in again so new scores carry the new name. Later steps are renumbered.
+
 ## 0.1.2 - 2026-12-17
 
 Security release: update the server module and your `.env` (see the two **Upgrading** notes below). The Godot addon's code is unchanged.

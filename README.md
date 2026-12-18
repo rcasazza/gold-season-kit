@@ -92,7 +92,7 @@ Before real players connect:
 **Client.** Copy `addons/season_kit` into your Godot project. It's in this repo and in the `season_kit-v<version>.zip` on each [release](https://github.com/rcasazza/gold-season-kit/releases). See the [addon README](godot/addons/season_kit/README.md).
 
 **Documentation:**
-- [Godot guide](docs/godot-guide.md): a step-by-step guide for Godot games, with GDScript for logging in, submitting scores, your own season UI, daily rewards, notifications and errors.
+- [Godot guide](docs/godot-guide.md): a step-by-step guide for Godot games, with GDScript for logging in, player names, submitting scores, your own season UI, daily rewards, notifications and errors.
 - [Integration guide](docs/integration.md): adding the kit to your server and game, other engines, cheating, going live, running it, troubleshooting.
 - [Configuration](docs/configuration.md): every `seasons.json` and `.env` setting.
 - [Server API reference](docs/api.md): every RPC's input, output and errors, the notification, and what the module stores.

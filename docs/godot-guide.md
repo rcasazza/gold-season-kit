@@ -9,12 +9,13 @@ You need:
 Contents:
 - [1. Install the addons](#1-install-the-addons)
 - [2. Log in](#2-log-in)
-- [3. Submit a score](#3-submit-a-score)
-- [4. Show the season: the ready-made panel](#4-show-the-season-the-ready-made-panel)
-- [5. Show the season: your own UI](#5-show-the-season-your-own-ui)
-- [6. Daily rewards](#6-daily-rewards)
-- [7. The player's balance](#7-the-players-balance)
-- [8. "Season ended" messages](#8-season-ended-messages)
+- [3. Set the player's name](#3-set-the-players-name)
+- [4. Submit a score](#4-submit-a-score)
+- [5. Show the season: the ready-made panel](#5-show-the-season-the-ready-made-panel)
+- [6. Show the season: your own UI](#6-show-the-season-your-own-ui)
+- [7. Daily rewards](#7-daily-rewards)
+- [8. The player's balance](#8-the-players-balance)
+- [9. "Season ended" messages](#9-season-ended-messages)
 - [Handling errors](#handling-errors)
 - [Before you ship](#before-you-ship)
 
@@ -85,6 +86,27 @@ func _on_session_refreshed(fresh: NakamaSession) -> void:
 	session = fresh
 
 
+## Sets the name shown on leaderboards. Returns "" or an error message.
+func set_player_name(new_name: String) -> String:
+	new_name = new_name.strip_edges()
+	if new_name == "":
+		return "Enter a name"
+	if new_name.to_utf8_buffer().size() > 128:
+		return "That name is too long"
+	if session == null:
+		var error := await login()
+		if error != "":
+			return error
+	var result: NakamaAsyncResult = await client.update_account_async(session, new_name)
+	if result.is_exception():
+		var ex := result.get_exception()
+		if ex.grpc_status_code < 0:
+			return "Can't reach the server"
+		return "That name is taken" if "already in use" in ex.message else ex.message
+	# Scores are saved under the name in the session, which still has the old one.
+	return await login()
+
+
 ## A random id, created on first run and kept in user://, so each install is one player.
 func _device_id() -> String:
 	if FileAccess.file_exists(DEVICE_ID_FILE):
@@ -120,7 +142,41 @@ Notes:
 - Deleting `user://device_id`, or a new install, makes a new player. To keep players across devices, link a real login (email, Steam, Apple, Google); the Nakama client has a call for each.
 - For a server on another machine, use its address, `"https"` and your own server key. A web export served over https can't call an `http` server.
 
-## 3. Submit a score
+## 3. Set the player's name
+
+A new player gets a random name from Nakama, such as `VkDMWuwNIF`, and that's the name other players see on the leaderboard. `Backend.set_player_name()` above changes it. Ask for a name once, for example on the title screen. This scene is a name field with a status line under it: add a `LineEdit` named `Name` and a `Label` named `Status` as children of a `VBoxContainer`, and attach this script to the `VBoxContainer`:
+
+```gdscript
+# res://name_entry.gd
+extends VBoxContainer
+## A name field: the player types a name and presses Enter.
+
+@onready var name_field: LineEdit = $Name
+@onready var status: Label = $Status
+
+
+func _ready() -> void:
+	name_field.placeholder_text = "Your name"
+	name_field.max_length = 20
+	name_field.text_submitted.connect(_save)
+
+
+func _save(new_name: String) -> void:
+	name_field.editable = false
+	status.text = "Saving..."
+	var error := await Backend.set_player_name(new_name)
+	status.text = error if error != "" else "Saved"
+	name_field.editable = true
+```
+
+Notes:
+- Names are unique on the server. A taken name returns "That name is taken", and the player keeps their old one.
+- The server keeps the name, so it isn't asked for again on the next launch. `Backend.session.username` is the current name.
+- `set_player_name()` logs in again after the change. Without that, the session still carries the old name, and new scores would be saved under it. The player's existing score this season shows the new name after their next submit.
+- Results of seasons that already ended keep the name the player had then.
+- A name can be up to 128 bytes, and spaces are allowed. The kit doesn't filter names, so if players can see each other's names, consider a word filter or a report button.
+
+## 4. Submit a score
 
 The kit keeps one number per player per season. The API calls it `gold`, but it can be any score your game awards: points, coins, wins. Submit it once when a round ends:
 
@@ -152,7 +208,7 @@ func finish_round(earned: int) -> void:
 - `submit_gold` is never retried automatically, because a retry after a lost response would count the score twice.
 - Scores come from the client, so a modified client can cheat up to the limits. See [Trust and cheating](integration.md#trust-and-cheating).
 
-## 4. Show the season: the ready-made panel
+## 5. Show the season: the ready-made panel
 
 `SeasonKitPanel` shows the season, a countdown, the top players, the player's rank, Claim buttons for rewards, and the daily reward button. It refreshes itself and keeps working while the server is down.
 
@@ -173,7 +229,7 @@ func _ready() -> void:
 
 To restyle it, set a `theme` on the panel or a parent. Set `top_count_shown` to show fewer rows. The panel is also a working example of everything in the next section: see `addons/season_kit/season_panel.gd`.
 
-## 5. Show the season: your own UI
+## 6. Show the season: your own UI
 
 For your own layout, ask for the season and draw it when the result arrives. This example uses the kit's signals rather than `await`: Godot disconnects a node's signals when the node is freed, so the player can leave the screen while a request is running without anything firing on a freed node.
 
@@ -251,7 +307,7 @@ func _on_error(rpc_id: String, reward_id: String, error: Dictionary) -> void:
 - **Claims are safe to repeat.** If an earlier try was paid, the server answers code 6 (`CODE_ALREADY_EXISTS`); treat that as success.
 - **Awaiting instead:** `var info := await Backend.kit.get_season()` also works and is simpler in code that outlives the request, such as an autoload. In a node that may be freed first, Godot reports an error when the function tries to resume.
 
-## 6. Daily rewards
+## 7. Daily rewards
 
 One reward per UTC day, with a streak that grows over 7 days and resets if the player misses a day. Ask for the status when the game opens, and show a button when the player can claim:
 
@@ -298,7 +354,7 @@ func _on_error(rpc_id: String, _arg: String, _error: Dictionary) -> void:
 
 `get_daily()` also returns `streak_expires_at` (or `null`), for a "claim within 5 hours to keep your streak" message, and `rewards`, the whole 7-day list. Change the amounts in [`seasons.json`](configuration.md#daily).
 
-## 7. The player's balance
+## 8. The player's balance
 
 Rewards go into the player's Nakama wallet, in the currency set in `seasons.json` (`gold` by default). The claim results include the new `balance`. To read it at other times, ask Nakama for the account:
 
@@ -318,7 +374,7 @@ static func get_gold() -> int:
 
 The kit doesn't include a shop. To let players spend gold, write a server RPC that checks the price and calls `nk.walletUpdate` with a negative amount.
 
-## 8. "Season ended" messages
+## 9. "Season ended" messages
 
 When a season ends, every rewarded player gets a persistent Nakama notification, delivered even if they were offline. Showing it is optional: the reward is in `pending_rewards` either way. To show "You placed #3" the next time the player opens the game:
 
