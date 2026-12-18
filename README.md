@@ -43,6 +43,8 @@ You need Docker with Compose v2, git, and Godot 4.7 or 4.8 (the standard build, 
 
    Then set `DEV_MODE=true` in `.env`. If another Nakama already uses ports 7350 or 7351, change `NAKAMA_API_PORT` and `NAKAMA_CONSOLE_PORT` there too.
 
+   If another clone of the kit has ever run on this machine, also set `COMPOSE_PROJECT_NAME` in `.env` (for example `COMPOSE_PROJECT_NAME=gold-season-kit-2`) before step 3. Otherwise the two clones share one database, and starting one replaces the other's containers.
+
 3. Start Postgres and Nakama. The first run downloads the images and builds the module, which takes a few minutes:
 
    ```bash
@@ -75,8 +77,6 @@ You need Docker with Compose v2, git, and Godot 4.7 or 4.8 (the standard build, 
    ```
 
 8. Stop the server with `docker compose down`. Add `-v` to delete its data.
-
-Two clones on one machine share Docker volumes, because `docker-compose.yml` names the project. Set `COMPOSE_PROJECT_NAME` in `.env` to keep them apart.
 
 ## Use it in your game
 

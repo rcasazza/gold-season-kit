@@ -5,6 +5,7 @@
 - Godot guide: a new step 3, "Set the player's name", so leaderboards show a chosen name instead of Nakama's random one. `backend.gd` gains `set_player_name()`, which logs in again so new scores carry the new name. Later steps are renumbered.
 - README: a "How it compares" section on Nakama's own tournaments, Hiro, Talo and hosted services such as LootLocker.
 - Addon README: the example is now a complete scene script. It keeps a device id in `user://` instead of `OS.get_unique_id()`, which doesn't work on Web, checks the login, and no longer calls an undefined `save_session()`.
+- Quick start step 2 and `.env.example` now say to set `COMPOSE_PROJECT_NAME` for a second clone on the same machine, before its first `docker compose up`. Before, the README mentioned it only after step 8.
 
 ## 0.1.2 - 2026-12-17
 

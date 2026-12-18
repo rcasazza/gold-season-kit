@@ -93,7 +93,7 @@ Copy `.env.example` to `.env`. The defaults are public, so **change every key an
 | `NAKAMA_API_PORT` | 7350 | Host port for the client API. |
 | `NAKAMA_CONSOLE_PORT` | 7351 | Host port for the console. |
 | `DEV_MODE` | `false` | `true` uses the per-minute test season and enables `dev_set_day_offset`. **Never in production**: any player could shift their own daily-reward date. |
-| `COMPOSE_PROJECT_NAME` | (unset) | Set it to run two copies of the kit on one machine without sharing Docker volumes. |
+| `COMPOSE_PROJECT_NAME` | (unset: `gold-season-kit`) | Set it for a second copy of the kit on one machine, before that copy's first `docker compose up`. Otherwise the copies share one database, and starting one replaces the other's containers. |
 
 Both ports listen on `127.0.0.1` only. To serve players over the internet, put a TLS reverse proxy in front of port 7350 and keep the console (7351) private; see [Integration: going live](integration.md#going-live).
 
