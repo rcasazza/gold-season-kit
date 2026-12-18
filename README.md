@@ -97,20 +97,16 @@ Before real players connect:
 - [Configuration](docs/configuration.md): every `seasons.json` and `.env` setting.
 - [Server API reference](docs/api.md): every RPC's input, output and errors, the notification, and what the module stores.
 
-## Why not something else?
+## How it compares
 
-Other options, as of December 2026:
+Other good options, as of December 2026. Each suits a different game:
 
-- **Nakama's own leaderboards or tournaments, plus a hook.** Nakama resets them on a schedule and runs your code when a period ends, where you can pay rewards ([Nakama docs](https://heroiclabs.com/docs/nakama/concepts/tournaments/)). That's what this kit does, with the edge cases handled:
-  - Rewards by rank tier, with tied scores sharing a rank.
-  - Each reward paid once, even if a claim is retried.
-  - Seasons that ended while the server was down are settled when it comes back.
-  - Players can't create their own rewards.
+- **Nakama's own leaderboards or tournaments, plus a hook.** Nakama resets them on a schedule and runs your code when a period ends, where you can pay rewards ([Nakama docs](https://heroiclabs.com/docs/nakama/concepts/tournaments/)). This kit is that pattern, ready-made: rank-tier rewards paid once, settlement after downtime, daily streaks, a GDScript client and a season screen. If you'd rather write your own, [Season end and rewards](#season-end-and-rewards) and [Known limits](#known-limits) describe the cases the kit handles.
+- **[Hiro](https://heroiclabs.com/hiro/), from Heroic Labs.** A commercial library of game systems on Nakama: economy, achievements, event leaderboards and more, from the team that makes Nakama. Its Godot client is in preview. If you need more than seasons and daily rewards, Hiro is the place to look.
+- **[Talo](https://trytalo.com/).** Open source and self-hostable, with a Godot plugin, leaderboards that reset daily to yearly, saves, stats and more. A great fit if you want a broad Godot backend without Nakama.
+- **Hosted services, such as [LootLocker](https://lootlocker.com/).** No server to run, a Godot SDK, and leaderboards that can reset and give rewards. A great fit if you'd rather not host anything.
 
-  It also adds daily streaks, a GDScript client and a season screen. If you'd rather write this yourself, [Season end and rewards](#season-end-and-rewards) and [Known limits](#known-limits) list the cases to cover.
-- **[Hiro](https://heroiclabs.com/hiro/), from Heroic Labs.** A commercial library of game systems on Nakama: economy, achievements, event leaderboards and more. It's licensed per developer, priced on request, and its Godot client is in preview, available on request. If you need more than seasons and daily rewards, look at Hiro. This kit is free and does only those two.
-- **[Talo](https://trytalo.com/).** Open source and self-hostable, with a Godot plugin, leaderboards that reset daily to yearly, saves and stats. It covers more ground than this kit, but its docs don't show rewards paid by final rank when a leaderboard resets. Choose Talo if you don't need Nakama or rank rewards.
-- **Hosted services, such as [LootLocker](https://lootlocker.com/).** There's no server to run, there's a Godot SDK, and LootLocker's leaderboards can reset and give rewards. The trade-off is that the service isn't yours: its pricing, limits and lifetime are the provider's. With this kit, the server, the data and the code are yours.
+This kit is for games that already use Nakama, or want to self-host it, and need weekly seasons and daily rewards for free.
 
 ## Run the server
 
