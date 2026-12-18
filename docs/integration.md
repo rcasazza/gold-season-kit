@@ -23,7 +23,7 @@ The module is one JavaScript file, `server/build/index.js`, built from `server/s
 4. Make sure none of your RPC ids clash with the kit's: `hello`, `season_info`, `season_submit`, `season_claim`, `season_settle`, `daily_status`, `daily_claim`, `dev_set_day_offset`.
 5. Set your server key, http key and signing keys (`socket.server_key`, `runtime.http_key`, `session.encryption_key`, `session.refresh_encryption_key`, `console.signing_key`) if you haven't. Dev mode is off unless you add `DEV_MODE=true` to `runtime.env`; leave it off in production.
 6. Set `session.refresh_token_expiry_sec` longer than `session.token_expiry_sec`. Nakama's default refresh lifetime is 1 hour, so if your sessions last longer than that they can never be refreshed, and players are logged out when they expire. This repo uses 2 hours and 7 days ([`local.yml`](../server/local.yml)).
-7. Restart Nakama and look for `gold-season-kit 0.1.4 loaded` in the log.
+7. Restart Nakama and look for `gold-season-kit 0.1.5 loaded` in the log.
 
 If your Go or Lua code also registers a leaderboard reset hook, check at the first reset that the log shows `season … settled by hook`. If it doesn't, run `season_settle` from a scheduled job after each reset (see [Running it](#running-it)).
 

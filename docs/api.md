@@ -248,7 +248,7 @@ A smoke test that the module is loaded.
 
 **Input:** none, or `{"name": "Ann"}` (1 to 32 characters).
 
-**Output:** `{"message": "hello Ann", "user_id": "…", "dev_mode": false, "kit_version": "0.1.4"}`. `user_id` is `null` with the http key.
+**Output:** `{"message": "hello Ann", "user_id": "…", "dev_mode": false, "kit_version": "0.1.5"}`. `user_id` is `null` with the http key.
 
 ### dev_set_day_offset
 

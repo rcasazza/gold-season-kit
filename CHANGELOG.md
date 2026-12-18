@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.5 - 2026-12-18
+
+Addon, server and docs release: update both the addon and the server module. Check the panel layout notes below if your game moves or resizes the season panel.
 
 Addon:
 - `submit_score(amount)`, the same call as `submit_gold`, for games whose score isn't gold. Method arguments stay untyped on purpose: a typed `int` would turn 5.7 into 5 without a word, and a wrong type would stop the script instead of returning code 3. The docs now give each argument's type.
