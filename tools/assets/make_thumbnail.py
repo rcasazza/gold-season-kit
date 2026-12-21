@@ -14,7 +14,6 @@ from make_icon import BG, GOLD, GOLD_DARK, GROUND, LIGHT, star  # noqa: E402
 OUT_W, OUT_H = 1280, 720
 S = 2
 W, H = OUT_W * S, OUT_H * S
-MUTED = (176, 190, 172)
 
 # The standings frame of docs/demo.gif (640x480), cropped to the season panel without the
 # caption bar. Re-check these if the GIF is re-recorded.
@@ -63,28 +62,23 @@ def draw(out_path, gif_path):
     y = 330 * S
     d.text((left, y), "Season Kit", font=font(76), fill=LIGHT, stroke_width=S, stroke_fill=LIGHT)
     d.text((left, y + 86 * S), "for Nakama", font=font(76), fill=GOLD, stroke_width=S, stroke_fill=GOLD)
-    sub = font(28)
+    # Store review asked for a larger tagline and no smaller text, for the Media tab preview.
+    sub = font(40)
     d.text((left, y + 196 * S), "Weekly seasons, rank rewards", font=sub, fill=LIGHT)
-    d.text((left, y + 236 * S), "and daily streaks for Godot 4", font=sub, fill=LIGHT)
-    d.text((left, y + 296 * S), "Free · Apache-2.0", font=font(24), fill=MUTED)
+    d.text((left, y + 250 * S), "and daily streaks for Godot 4", font=sub, fill=LIGHT)
 
-    # Right: the real panel, scaled to fit with a soft shadow, and a label saying it is the demo's
-    # dev-mode season (the GIF's caption, which said so, is cropped off).
+    # Right: the real panel, scaled to fit with a soft shadow, centred vertically.
     shot = panel_shot(gif_path)
-    ph = 530 * S
+    ph = 560 * S
     pw = round(shot.width * ph / shot.height)
     shot = shot.resize((pw, ph), Image.LANCZOS)
-    px, py = W - 96 * S - pw, 72 * S
+    px, py = W - 96 * S - pw, (H - ph) // 2
     shadow = Image.new("L", (W, H), 0)
     ImageDraw.Draw(shadow).rounded_rectangle([px + 8 * S, py + 12 * S, px + pw + 8 * S, py + ph + 12 * S], radius=16 * S, fill=150)
     img.paste((14, 20, 13), mask=shadow.filter(ImageFilter.GaussianBlur(14 * S)))
     mask = Image.new("L", (pw, ph), 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, pw - 1, ph - 1], radius=16 * S, fill=255)
     img.paste(shot, (px, py), mask)
-    note = "Demo: a one-minute test season (dev mode)"
-    nf = font(20)
-    nw = d.textlength(note, font=nf)
-    d.text((px + (pw - nw) / 2, py + ph + 18 * S), note, font=nf, fill=MUTED)
 
     img.resize((OUT_W, OUT_H), Image.LANCZOS).save(out_path, optimize=True)
 
