@@ -1,0 +1,75 @@
+name: Bug report
+description: Something in the kit doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. For ideas and questions, please use [Discussions](https://github.com/rcasazza/gold-season-kit/discussions).
+
+        Issues are public. Please remove keys, passwords and player data from what you paste here.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options:
+        - Server module
+        - Godot addon (client or season panel)
+        - Demo game
+        - Docker setup or tools
+        - Documentation
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: rewards
+    attributes:
+      label: Were any rewards or gold wrong?
+      description: For example a reward that was missing, paid twice or paid the wrong amount. If yes, this gets looked at first.
+      options:
+        - 'No'
+        - 'Yes'
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start the server with DEV_MODE=true
+        2. Submit a score and wait for the season to reset
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: The kit's version is in `addons/season_kit/plugin.cfg` or on the release you downloaded.
+      placeholder: |
+        Season kit:
+        Godot:
+        Nakama:
+        Operating system:
+        DEV_MODE on or off:
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (if relevant)
+      description: Server errors are in `docker compose logs nakama`; client errors are in Godot's Output panel.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots, or changes you made to `seasons.json`.

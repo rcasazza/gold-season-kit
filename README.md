@@ -192,6 +192,10 @@ Settings:
 
 `node tools/seed_players.js --url http://127.0.0.1:7350` fills the board with 30 bot players. Use it on a dev server only.
 
+## Feedback
+
+Please report problems on the [issue tracker](https://github.com/rcasazza/gold-season-kit/issues/new?template=bug_report.yml). For ideas, feature requests and questions, use [Discussions](https://github.com/rcasazza/gold-season-kit/discussions).
+
 ## Contributing
 
 Tests, the repository layout, and how to work on the addon and the demo are in [CONTRIBUTING.md](CONTRIBUTING.md).

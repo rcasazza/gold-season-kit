@@ -1,6 +1,8 @@
 # Contributing to gold-season-kit
 
-Issues and pull requests are welcome. Please run the tests below before sending a change, and add tests for what you change: the server keeps 100% line coverage.
+Bug reports and pull requests are welcome. Ideas, feature requests and questions go in [Discussions](https://github.com/rcasazza/gold-season-kit/discussions), not the issue tracker.
+
+Please run the tests below before sending a change, and add tests for what you change: the server keeps 100% line coverage.
 
 ## Tests
 
